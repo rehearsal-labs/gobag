@@ -66,7 +66,8 @@ jobs:
         env:
           VERSION: ${{ inputs.version }}
         run: |
-          for archive in dist/rehearsal-labs-gobag-*-"$VERSION".tgz "dist/gobag-$VERSION.tgz"; do
+          # The ./ matters: npm reads dist/<name>.tgz as a GitHub repository.
+          for archive in ./dist/rehearsal-labs-gobag-*-"$VERSION".tgz "./dist/gobag-$VERSION.tgz"; do
             npm publish --dry-run --ignore-scripts --access public "$archive"
           done
 
@@ -110,7 +111,7 @@ jobs:
         run: |
           # The platform packages go first, so gobag never names a package that is not published.
           # A package that is published already is skipped, so a run that failed midway can run again.
-          for archive in dist/rehearsal-labs-gobag-*-"$VERSION".tgz "dist/gobag-$VERSION.tgz"; do
+          for archive in ./dist/rehearsal-labs-gobag-*-"$VERSION".tgz "./dist/gobag-$VERSION.tgz"; do
             name=$(tar -xzOf "$archive" package/package.json | jq -r .name)
             if [[ "$(npm view "$name@$VERSION" version 2>/dev/null)" == "$VERSION" ]]; then
               echo "$name $VERSION is published already."
