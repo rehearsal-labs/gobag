@@ -1,0 +1,34 @@
+class Gobag < Formula
+  desc "Run integration tests with local services without Docker"
+  homepage "https://github.com/rehearsal-labs/gobag"
+  version "@VERSION@"
+  license "Apache-2.0"
+
+  on_macos do
+    depends_on arch: :arm64
+    depends_on macos: :ventura
+    url "https://github.com/rehearsal-labs/gobag/releases/download/v@VERSION@/gobag-darwin-arm64.tar.gz"
+    sha256 "@darwin-arm64@"
+  end
+
+  on_linux do
+    on_arm do
+      url "https://github.com/rehearsal-labs/gobag/releases/download/v@VERSION@/gobag-linux-arm64.tar.gz"
+      sha256 "@linux-arm64@"
+    end
+    on_intel do
+      url "https://github.com/rehearsal-labs/gobag/releases/download/v@VERSION@/gobag-linux-x64.tar.gz"
+      sha256 "@linux-x64@"
+    end
+  end
+
+  def install
+    libexec.install Dir["*"]
+    bin.install_symlink libexec/"gobag"
+  end
+
+  test do
+    assert_equal "gobag #{version}", shell_output("#{bin}/gobag --version").strip
+    assert_match "wrote and read a row", shell_output("#{bin}/gobag demo")
+  end
+end

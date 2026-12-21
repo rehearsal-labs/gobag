@@ -109,6 +109,17 @@ while [ ${#queue[@]} -gt 0 ]; do
   done
 done
 
+# libxml2 loads GNU libiconv on macOS. Build that library ourselves and ship
+# the exact corresponding source and rebuild instructions with every copy.
+if [ "$platform" = darwin-arm64 ]; then
+  iconv=libiconv-1.18.tar.gz
+  fetch "https://ftp.gnu.org/gnu/libiconv/$iconv" \
+    3b08f5f4f9b4eb82f151a7040bfd6fe6c6fb922efe4b1659c66ea933276965e8 "$iconv"
+  mkdir "$out/source"
+  cp "$downloads/$iconv" "$root/scripts/libiconv.sh" "$out/source/"
+  bash "$out/source/libiconv.sh" "$target/lib"
+fi
+
 fetch "https://github.com/valkey-io/valkey/archive/refs/tags/$valkey_version.tar.gz" \
   "$valkey_sha256" "valkey-$valkey_version.tar.gz"
 tar -xzf "$downloads/valkey-$valkey_version.tar.gz" -C "$work"

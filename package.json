@@ -1,7 +1,7 @@
 {
   "name": "gobag",
   "version": "0.1.0",
-  "description": "Postgres, Redis, S3 and Kafka for a project's tests, without Docker",
+  "description": "Run tests with Postgres, Valkey and stand-ins for S3 and Kafka without Docker",
   "license": "Apache-2.0",
   "repository": {
     "type": "git",

@@ -57,6 +57,12 @@ The `npx` commands require Node.js 20 or later. Gobag runs on these platforms.
 
 Gobag does not support Intel Macs, Windows or Alpine Linux. Run Gobag as a regular user. Postgres refuses to run as root.
 
+### Install without Node.js
+
+Download the archive for your platform from [GitHub Releases](https://github.com/rehearsal-labs/gobag/releases). Check it against `SHA256SUMS` and extract the whole folder. Keep `gobag`, `postgres` and `valkey-server` together. Run `./gobag demo` from that folder.
+
+Once the Homebrew formula is available, run `brew install rehearsal-labs/tap/gobag`. Use `gobag` in place of `npx gobag` in the examples.
+
 ## Connect your tests
 
 Read each service’s address from the environment variable Gobag sets for your command.
@@ -131,7 +137,7 @@ npm installs the platform package for your machine.
 
 | Platform | Download | Unpacked, approximately |
 | --- | --- | --- |
-| macOS on Apple Silicon | 35.5 MB | 96 MB |
+| macOS on Apple Silicon | 39.3 MB | 102 MB |
 | Linux ARM64 | 29.9 MB | 76 MB |
 | Linux x64 | 31.5 MB | 79 MB |
 
@@ -162,4 +168,4 @@ The build downloads Postgres and the Valkey source and checks both against pinne
 
 [Apache License](LICENSE)
 
-Each platform package includes the licenses of the bundled software in `licenses/`.
+Each platform package includes the licenses of the bundled software in `licenses/`. The macOS bundle includes the GNU libiconv source archive and rebuild script in `source/`. Run `bash source/libiconv.sh postgres/lib` from the extracted bundle to rebuild the library.
