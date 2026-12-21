@@ -28,12 +28,12 @@ npx gobag demo
 ```
 
 ```text
-Gobag 0.1.0 started the four services in 45 ms.
+Gobag 0.1.0 started the four services in 34 ms.
 
-Postgres   real engine           wrote and read a row          18.0 ms
-Valkey     real engine           wrote and read a key          0.3 ms
-S3         stand-in (gofakes3)   wrote and read an object      0.5 ms
-Kafka      stand-in (kfake)      sent and received a message   12.5 ms
+Postgres   real engine           wrote and read a row          17.9 ms
+Valkey     real engine           wrote and read a key          0.2 ms
+S3         stand-in (gofakes3)   wrote and read an object      0.6 ms
+Kafka      stand-in (kfake)      sent and received a message   12.7 ms
 
 Gobag stopped the services and deleted their temporary folder.
 ```
@@ -122,8 +122,8 @@ We measured startup on an Apple Silicon Mac and in a Linux ARM64 container on th
 
 | Platform | First run | Later runs |
 | --- | --- | --- |
-| macOS on Apple Silicon | 0.6 to 5.2 s | 35 to 43 ms |
-| Linux ARM64 | 0.3 to 0.4 s | 29 to 37 ms |
+| macOS on Apple Silicon | 0.6 to 5.2 s | 32 to 34 ms |
+| Linux ARM64 | 0.3 to 0.4 s | 23 to 26 ms |
 
 We measured four first runs on macOS and two on Linux. The later times cover twelve runs on each platform.
 
