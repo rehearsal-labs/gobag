@@ -90,13 +90,7 @@ func start(usual bool) (*services, error) {
 				"-c", "fsync=off", "-c", "synchronous_commit=off", "-c", "full_page_writes=off"}
 		}}
 	postgresStarted := make(chan error, 1)
-	go func() {
-		err := copyTemplate(template, data)
-		if err == nil {
-			err = started.postgres.launch(folder, ports[0])
-		}
-		postgresStarted <- err
-	}()
+	go func() { postgresStarted <- started.startPostgres(template, data, ports[0]) }()
 
 	// Both servers name a folder inside the run folder in their command line. That proves later
 	// that a leftover process is this run's.
@@ -161,6 +155,11 @@ func (s *services) stop() error {
 		s.kafka.Close()
 	}
 	s.postgres.stop()
+	// Valkey looks for a stop signal only ten times a second, but obeys a command at once. The
+	// signal still stops it when it refuses the command, as it does once a test sets a password.
+	if valkeyReady(s.valkey) {
+		valkey(s.valkey.port, "SHUTDOWN", "NOSAVE")
+	}
 	s.valkey.stop()
 	err := os.RemoveAll(s.folder)
 	s.lock.Close()
@@ -326,22 +325,58 @@ func readPid(path string) int {
 	return pid
 }
 
-func copyTemplate(template, data string) error {
+// startPostgres copies the template and starts Postgres on the copy. Nine files in ten belong to
+// the databases, in the folder base, and Postgres needs those only once a client connects. So it
+// starts as soon as the other files are there, and base is copied meanwhile. An empty base stands
+// in until the copy is whole and takes its place in one step, so Postgres never sees half of it.
+func (s *services) startPostgres(template, data string, usual int) error {
+	source, base := filepath.Join(template, "base"), filepath.Join(data, "base")
+	err := copyTemplate(template, data, source)
+	if err == nil {
+		err = os.Mkdir(base, 0o700)
+	}
+	if err != nil {
+		return copyError(data, err)
+	}
+	copied := make(chan struct{})
+	go func() {
+		defer close(copied)
+		whole := filepath.Join(s.folder, "base")
+		if err = copyTemplate(source, whole, ""); err == nil {
+			// os.Rename refuses to replace a folder, even an empty one.
+			err = syscall.Rename(whole, base)
+		}
+	}()
+	if usual > 0 {
+		// A client may already be waiting at the usual port, so Postgres answers there only when
+		// its databases are in place.
+		<-copied
+	}
+	launched := s.postgres.launch(s.folder, usual)
+	if <-copied; err != nil {
+		return copyError(data, err)
+	}
+	return launched
+}
+
+func copyError(data string, err error) error {
+	return fmt.Errorf("Gobag could not copy its Postgres template to %s: %v\nCheck the free space there, then run Gobag again.", data, err)
+}
+
+// copyTemplate copies a folder of the template, without the folder skipped in it.
+func copyTemplate(source, target, skipped string) error {
 	// On macOS the folder is cloned, which is near instant. Where it cannot be, the files are copied.
-	if cloneFolder(template, data) == nil {
+	if cloneFolder(source, target, skipped) == nil {
 		return nil
 	}
-	os.RemoveAll(data)
-	if err := copyFolder(template, data); err != nil {
-		return fmt.Errorf("Gobag could not copy its Postgres template to %s: %v\nCheck the free space there, then run Gobag again.", data, err)
-	}
-	return nil
+	os.RemoveAll(target)
+	return copyFolder(source, target, skipped)
 }
 
 // copyFolder copies a folder with several workers at once. The template is about a thousand
 // files, and one worker alone spends most of the start opening and closing them. Folders are
 // private to the user, as Postgres demands of its data folder.
-func copyFolder(source, target string) error {
+func copyFolder(source, target, skipped string) error {
 	paths := make(chan string, 64)
 	failures := make(chan error, 1)
 	var workers sync.WaitGroup
@@ -364,6 +399,9 @@ func copyFolder(source, target string) error {
 	err := filepath.WalkDir(source, func(path string, entry fs.DirEntry, err error) error {
 		if err != nil {
 			return err
+		}
+		if path == skipped {
+			return filepath.SkipDir
 		}
 		relative, _ := filepath.Rel(source, path)
 		if entry.IsDir() {
@@ -418,7 +456,9 @@ func copyFile(source, target string, block []byte) error {
 	return to.Close()
 }
 
-var emptyBlock = make([]byte, 256<<10)
+// A block stays small, because one of 256 KB for each worker makes Go collect garbage just as the
+// copy starts, and that holds up all workers.
+var emptyBlock = make([]byte, 64<<10)
 
 func isEmpty(block []byte) bool {
 	return bytes.Equal(block, emptyBlock[:len(block)])
@@ -475,7 +515,8 @@ func (s *server) answered() bool {
 }
 
 func (s *server) stop() {
-	if s == nil || s.command == nil {
+	// A program that could not be started has no process.
+	if s == nil || s.command == nil || s.command.Process == nil {
 		return
 	}
 	s.command.Process.Signal(s.quit)
