@@ -18,7 +18,7 @@ import (
 
 const version = "0.1.0"
 
-const help = `Gobag gives a project's tests Postgres, Redis, S3 and Kafka without Docker.
+const help = `Gobag runs tests with Postgres, Valkey and stand-ins for S3 and Kafka without Docker.
 
 Usage:
   gobag run -- <command>   Start the services, run the command, then stop the services.

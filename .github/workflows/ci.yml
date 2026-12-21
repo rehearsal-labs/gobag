@@ -30,7 +30,8 @@ jobs:
         with:
           node-version: 24
           package-manager-cache: false
-      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+      - &go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
           cache: false
@@ -68,12 +69,13 @@ jobs:
           pattern: bundle-*
           path: build
           merge-multiple: true
-      - name: Assemble the npm packages
+      - name: Assemble npm packages, native archives and Homebrew formula
         run: |
           for archive in build/bundle-*.tar.gz; do tar -xzf "$archive" -C build; done
           node npm/assemble.cjs
           test "$(ls dist/rehearsal-labs-gobag-*.tgz | wc -l)" -eq 3
-          (cd dist && sha256sum *.tgz > SHA256SUMS)
+          bash scripts/native.sh
+          npm_config_cache="$(mktemp -d)" node npm/release.cjs dry-run
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: gobag-release
@@ -88,7 +90,7 @@ jobs:
       fail-fast: false
       matrix: *native
     runs-on: ${{ matrix.runner }}
-    timeout-minutes: 10
+    timeout-minutes: 20
     steps:
       - *checkout
       - *node
@@ -96,10 +98,16 @@ jobs:
         with:
           name: gobag-release
           path: dist
+      - *go
       - name: Install the packed archives offline and run Gobag
         run: |
           (cd dist && shasum -a 256 -c SHA256SUMS)
           bash tests/package.sh
+      - name: Test the native release against pgx, lib/pq and Asynq
+        run: bash tests/native.sh
+      - name: Install and test the Homebrew formula locally
+        if: runner.os == 'macOS'
+        run: bash tests/homebrew.sh
 
   verified:
     if: always()

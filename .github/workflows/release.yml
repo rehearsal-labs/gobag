@@ -30,9 +30,15 @@ jobs:
     runs-on: ubuntu-24.04
     if: github.ref == 'refs/heads/main' && github.repository == 'rehearsal-labs/gobag'
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - &checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - &node
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          package-manager-cache: false
       - name: Check version and source of release artifacts
         env:
           GH_TOKEN: ${{ github.token }}
@@ -62,14 +68,12 @@ jobs:
         run: |
           cd dist && sha256sum --check --strict SHA256SUMS
           test "$(ls *.tgz | wc -l)" -eq 4
-      - name: Rehearse npm publication
-        env:
-          VERSION: ${{ inputs.version }}
+          test "$(ls *.tar.gz | wc -l)" -eq 3
+          test -f gobag.rb
+      - name: Rehearse npm publication and check the Homebrew formula
         run: |
-          # The ./ matters: npm reads dist/<name>.tgz as a GitHub repository.
-          for archive in ./dist/rehearsal-labs-gobag-*-"$VERSION".tgz "./dist/gobag-$VERSION.tgz"; do
-            npm publish --dry-run --ignore-scripts --access public "$archive"
-          done
+          ruby -c dist/gobag.rb
+          npm_config_cache="$(mktemp -d)" node npm/release.cjs dry-run
 
   github:
     needs: verify
@@ -81,7 +85,7 @@ jobs:
     steps:
       - *download
       - *check
-      - name: Create release with the npm archives
+      - name: Create release with native bundles, Homebrew formula and npm packages
         env:
           GH_TOKEN: ${{ github.token }}
           VERSION: ${{ inputs.version }}
@@ -99,23 +103,9 @@ jobs:
       contents: read
       id-token: write
     steps:
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with:
-          node-version: 24
-          package-manager-cache: false
+      - *checkout
+      - *node
       - *download
       - *check
       - name: Publish the exact npm archives with OIDC
-        env:
-          VERSION: ${{ inputs.version }}
-        run: |
-          # The platform packages go first, so gobag never names a package that is not published.
-          # A package that is published already is skipped, so a run that failed midway can run again.
-          for archive in ./dist/rehearsal-labs-gobag-*-"$VERSION".tgz "./dist/gobag-$VERSION.tgz"; do
-            name=$(tar -xzOf "$archive" package/package.json | jq -r .name)
-            if [[ "$(npm view "$name@$VERSION" version 2>/dev/null)" == "$VERSION" ]]; then
-              echo "$name $VERSION is published already."
-              continue
-            fi
-            npm publish --ignore-scripts --access public --provenance "$archive"
-          done
+        run: node npm/release.cjs publish
