@@ -47,7 +47,7 @@ jobs:
           gh run download "$GOBAG_CI_RUN" -R "$GITHUB_REPOSITORY" -n gobag-release -D dist
           (cd dist && sha256sum -c SHA256SUMS)
           npm install --prefix "$RUNNER_TEMP/gobag" --no-audit --no-fund \
-            dist/gobag-0.1.0.tgz dist/rehearsal-labs-gobag-linux-x64-0.1.0.tgz
+            ./dist/gobag-0.1.0.tgz ./dist/rehearsal-labs-gobag-linux-x64-0.1.0.tgz
           echo "$RUNNER_TEMP/gobag/node_modules/.bin" >> "$GITHUB_PATH"
           "$RUNNER_TEMP/gobag/node_modules/.bin/gobag" demo
       - name: Fetch the project
