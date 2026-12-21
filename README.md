@@ -1,69 +1,165 @@
-Draft README. A public README replaces it before the first release.
+<p align="center">
+  <img src="https://raw.githubusercontent.com/rehearsal-labs/gobag/main/.github/gobag.svg" width="380" alt="Gobag">
+</p>
 
-# Gobag
+<p align="center"><strong>Run your integration tests without Docker.</strong></p>
 
-Gobag gives a project's tests Postgres, Redis, S3 and Kafka without Docker. It starts the four services on free ports and runs the tests with their addresses. Then it stops the services and deletes their data.
+<p align="center">
+  <a href="#why-gobag">Why Gobag?</a> ·
+  <a href="#getting-started">Get started</a> ·
+  <a href="#connect-your-tests">Connect your tests</a> ·
+  <a href="#what-runs">What runs</a>
+</p>
+
+Gobag is an open-source command-line tool from Rehearsal. Gobag starts Postgres and Valkey, plus stand-ins for S3 and Kafka, and runs your test command with their addresses. When the command finishes, Gobag stops the services and deletes their data.
+
+## Why Gobag?
+
+If you use Docker Compose or Testcontainers to start services for your tests, Gobag can start those services directly on your machine.
+
+- **Start with an empty database.** Each run gets a fresh copy of Postgres. Run your migrations and tests together.
+- **Run tests side by side.** Each run gets its own ports and data. Both runs can create a table with the same name.
+- **Keep your test command.** Gobag passes the service addresses through environment variables and returns your command’s exit code.
+
+Try the demo without a project. Gobag writes and reads data on each service and shows how long each step took.
+
+```sh
+npx gobag demo
+```
+
+```text
+Gobag 0.1.0 started the four services in 45 ms.
+
+Postgres   real engine           wrote and read a row          18.0 ms
+Valkey     real engine           wrote and read a key          0.3 ms
+S3         stand-in (gofakes3)   wrote and read an object      0.5 ms
+Kafka      stand-in (kfake)      sent and received a message   12.5 ms
+
+Gobag stopped the services and deleted their temporary folder.
+```
+
+## Getting started
+
+From your project folder, put `npx gobag run --` before your test command.
 
 ```sh
 npx gobag run -- npm test
 ```
 
-## Commands
+Or paste this into your coding agent.
 
-- `gobag run -- <command>` starts the services and runs the command. When the command ends, Gobag stops the services and exits with the command's exit code.
-- `gobag up` starts the services on their usual ports and keeps them up until Ctrl-C. When a usual port is taken, Gobag uses a free one and prints it.
-- `gobag demo` starts the services, then writes and reads on each one. It prints how long each step took and stops the services.
+> Set up Gobag in this repository using https://raw.githubusercontent.com/rehearsal-labs/gobag/main/setup.md and tell me if I need to approve anything.
 
-The command gets these variables:
-
-| Variable              | Value                                                            |
-| --------------------- | ---------------------------------------------------------------- |
-| `DATABASE_URL`        | `postgres://postgres@127.0.0.1:<port>/postgres?sslmode=disable` |
-| `REDIS_URL`           | `redis://127.0.0.1:<port>`                                       |
-| `AWS_ENDPOINT_URL_S3` | `http://127.0.0.1:<port>`                                        |
-| `KAFKA_BROKERS`       | `127.0.0.1:<port>`                                               |
-
-AWS clients refuse to start without credentials and a region. So when `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` or `AWS_REGION` is not set, Gobag sets a placeholder. The S3 stand-in checks none of them.
-
-## What is real and what is a stand-in
-
-| Service  | What runs                                                                  |
-| -------- | -------------------------------------------------------------------------- |
-| Postgres | Postgres 18.7, the real engine, as a separate process                     |
-| Redis    | Valkey 9.0.9, the real engine, as a separate process. Valkey is the open fork of Redis. |
-| S3       | gofakes3, a stand-in that runs inside Gobag                               |
-| Kafka    | kfake from franz-go, a stand-in that runs inside Gobag                    |
-
-A stand-in answers the usual calls of the real service, but it is not the real service. A test that passes against a stand-in can still fail against S3 or Kafka.
-
-- Postgres runs with durability off, and Valkey saves nothing to disk. Both listen on 127.0.0.1 only.
-- The first run of each Gobag version creates a Postgres template folder in the user's cache folder. Each run copies it.
-- Postgres includes PL/pgSQL, the contrib extensions and ICU collations. It leaves out PL/Perl, PL/Python and PL/Tcl. On macOS it also leaves out the xml2 extension.
-- The S3 stand-in keeps objects in memory and creates a bucket on first use.
-- The Kafka stand-in has one broker. It creates a topic on first use with one partition, as Kafka does.
-
-The example in `examples/node` uses `pg`, `ioredis` with a BullMQ job, `@aws-sdk/client-s3` and `kafkajs`. None of them needs `forcePathStyle` or another special setting.
-
-## Platforms
+The `npx` commands require Node.js 20 or later. Gobag runs on these platforms.
 
 - macOS 13 or later on Apple Silicon.
-- Linux on x64 and ARM64 with glibc 2.27 or later and libstdc++. Alpine and other musl systems are not supported.
+- Linux on x64 and ARM64 with glibc 2.27 or later and libstdc++.
 
-Gobag does not run as root, because Postgres refuses to.
+Gobag does not support Intel Macs, Windows or Alpine Linux. Run Gobag as a regular user. Postgres refuses to run as root.
 
-## Build and test
+## Connect your tests
 
-Building needs Go, Node.js, curl, unzip, xz, make and a C compiler. On Linux it also needs objdump and the static C library (`binutils` and `libc6-dev` on Debian).
+Read each service’s address from the environment variable Gobag sets for your command.
+
+| Service | Environment variable |
+| --- | --- |
+| Postgres | `DATABASE_URL` |
+| Valkey | `REDIS_URL` |
+| S3 stand-in | `AWS_ENDPOINT_URL_S3` |
+| Kafka stand-in | `KAFKA_BROKERS` |
+
+For AWS clients, Gobag supplies placeholder credentials and a region. Gobag keeps any values you already set for `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` and `AWS_REGION`.
+
+The [Node.js example](examples/node) uses `pg`, `ioredis`, BullMQ, `@aws-sdk/client-s3` and `kafkajs`. The tests run a BullMQ job and deliver a message to a Kafka consumer group.
+
+If your project uses migrations, run the migrations and tests against the same database.
 
 ```sh
-bash scripts/bundle.sh           # builds build/<platform>
-go vet ./...
-(cd examples/node && npm ci)
-go test ./...
-node npm/assemble.cjs            # packs the npm packages into dist/
-bash tests/package.sh            # installs them into an empty folder and runs gobag demo
+npx gobag run -- sh -c 'npm run migrate && npm test'
 ```
 
-`scripts/bundle.sh` downloads Postgres from zonky's embedded-postgres-binaries and the Valkey source, checks both against pinned SHA-256 hashes, trims Postgres and builds Valkey. The licences of the programs in each platform package are in its `licenses/` folder.
+### Keep the services running
 
-Gobag is licensed under Apache-2.0.
+To run commands from another terminal, start the services with `up`.
+
+```sh
+npx gobag up
+```
+
+```text
+Postgres   real engine           DATABASE_URL=postgres://postgres@127.0.0.1:5432/postgres?sslmode=disable
+Valkey     real engine           REDIS_URL=redis://127.0.0.1:6379
+S3         stand-in (gofakes3)   AWS_ENDPOINT_URL_S3=http://127.0.0.1:9000
+Kafka      stand-in (kfake)      KAFKA_BROKERS=127.0.0.1:9092
+
+Press Ctrl-C to stop.
+```
+
+Gobag uses each service’s usual port when available. If a port is taken, Gobag picks a free port. Use the addresses Gobag prints on your machine.
+
+## What runs
+
+Postgres and Valkey run as separate processes. The S3 and Kafka stand-ins run inside Gobag.
+
+| Service | What Gobag includes |
+| --- | --- |
+| Postgres | Postgres 18.7 with PL/pgSQL, contrib extensions, ICU collations, time zones and full-text search |
+| Valkey | Valkey 9.0.9, the open fork of Redis |
+| S3 stand-in | gofakes3, which stores objects in memory and creates buckets on first use |
+| Kafka stand-in | kfake from franz-go, which creates topics on first use |
+
+Gobag cannot run tests that require Redis itself or a Redis module. A test that passes against a stand-in can still fail against S3 or Kafka.
+
+Gobag always starts all four services. The service versions and bundled Postgres extensions are fixed.
+
+**Use Gobag only for test data.** Postgres runs with durability off and listens only on `127.0.0.1`. Any local program can connect as any database user without a password.
+
+### Startup time and package size
+
+The first run of each Gobag version creates a Postgres template in your cache folder. Each run copies the template into a temporary folder.
+
+We measured startup on an Apple Silicon Mac and in a Linux ARM64 container on the same Mac.
+
+| Platform | First run | Later runs |
+| --- | --- | --- |
+| macOS on Apple Silicon | 0.6 to 5.2 s | 35 to 43 ms |
+| Linux ARM64 | 0.3 to 0.4 s | 29 to 37 ms |
+
+We measured four first runs on macOS and two on Linux. The later times cover twelve runs on each platform.
+
+npm installs the platform package for your machine.
+
+| Platform | Download | Unpacked, approximately |
+| --- | --- | --- |
+| macOS on Apple Silicon | 35.5 MB | 96 MB |
+| Linux ARM64 | 29.9 MB | 76 MB |
+| Linux x64 | 31.5 MB | 79 MB |
+
+### Cleanup
+
+Gobag forwards stop signals to the command Gobag started. With `gobag run -- sh -c 'a && b'`, the shell receives the signal. Gobag does not forward the signal to the shell’s children.
+
+Pressing Ctrl-C in a terminal is different. The terminal sends the signal to the command and its children.
+
+If Gobag is killed before cleanup, Postgres and Valkey can keep running. The next time Gobag starts services, Gobag checks for leftover processes, stops them and removes their temporary folders.
+
+## Development
+
+Building requires Go, Node.js, curl, unzip, xz, make and a C compiler. Linux also requires objdump and the static C library.
+
+```sh
+bash scripts/bundle.sh
+go vet ./...
+npm ci --prefix examples/node
+go test ./...
+node npm/assemble.cjs
+bash tests/package.sh
+```
+
+The build downloads Postgres and the Valkey source and checks both against pinned SHA-256 hashes. The package test installs the local npm archives and runs Gobag.
+
+## License
+
+[Apache License](LICENSE)
+
+Each platform package includes the licenses of the bundled software in `licenses/`.

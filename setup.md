@@ -2,21 +2,22 @@
 
 Use this guide when the user asks to run a project's tests with Gobag.
 
-1. Find the services the tests use. Gobag gives Postgres, Redis, S3 and Kafka. If the tests need another service, tell the user that Gobag does not give it.
-2. Find the settings the tests read for each address. Gobag sets `DATABASE_URL`, `REDIS_URL`, `AWS_ENDPOINT_URL_S3` and `KAFKA_BROKERS`. Where the project reads other names, set them from these in the test command or the test setup. Leave production settings unchanged.
-3. Run `npx gobag demo` once. It shows that the four services start on this machine.
-4. Run the tests with `npx gobag run -- <test command>`, for example `npx gobag run -- npm test`. Each run starts with empty services. If the project has migrations, run them in the same command: `npx gobag run -- sh -c 'npm run migrate && npm test'`.
-5. If the tests pass, offer to add `gobag` to the project's dev dependencies and to its test script. Leave Docker Compose files and CI settings alone unless the user asks.
+1. Find the services the tests use. Gobag starts Postgres and Valkey, plus stand-ins for S3 and Kafka. Tell the user which services Gobag cannot start, including Redis itself or a Redis module.
+2. Find the settings the tests read for each address. Gobag sets `DATABASE_URL`, `REDIS_URL`, `AWS_ENDPOINT_URL_S3` and `KAFKA_BROKERS`. If the tests read different environment variables, copy Gobag's values into those variables in the test command or test setup. Leave production settings unchanged.
+3. Run `npx gobag demo` once. Check that the demo can write and read data on each service.
+4. Run the tests with `npx gobag run -- <test command>`, for example `npx gobag run -- npm test`. Each run starts with fresh test data. If the project has migrations, run them in the same command: `npx gobag run -- sh -c 'npm run migrate && npm test'`.
+5. If the tests pass, offer to add `gobag` as a development dependency and update the test script. Leave Docker Compose files and CI settings alone unless the user asks.
 
-To keep the services up while the user works, `npx gobag up` prints the addresses and keeps the services up until Ctrl-C. It does not return, so ask the user to run it in their own terminal, or start it as a background task.
+To keep the services running between commands, use `npx gobag up`. Gobag prints the service addresses. Run `npx gobag up` in the background or ask the user to run the command in a separate terminal. Ctrl-C stops the services.
 
 ## What to tell the user
 
 - Postgres and Valkey are the real engines. Valkey is the open fork of Redis.
 - S3 and Kafka are stand-ins that run inside Gobag. A test that passes against them can still fail against S3 or Kafka.
-- Gobag runs on macOS on Apple Silicon and on Linux on x64 and ARM64. It does not run as root.
+- Gobag requires macOS 13 or later on Apple Silicon, or Linux on x64 or ARM64 with glibc 2.27 or later and libstdc++. Run Gobag as a regular user. The `npx` commands require Node.js 20 or later.
+- Use Gobag only for test data. Postgres runs with durability off. Any local program can connect as any database user without a password.
 
 ## When something fails
 
-- When Postgres or Valkey does not start, Gobag prints the end of its log. Show those lines to the user.
-- When Gobag is killed before it stops the services, they keep running until the next Gobag start. That start stops them and deletes their folder.
+- If Gobag prints the end of the Postgres or Valkey log, show those lines to the user.
+- If Gobag is killed before cleanup, Postgres and Valkey can keep running. The next time Gobag starts services, Gobag checks for leftover processes, stops them and removes their temporary folders.
