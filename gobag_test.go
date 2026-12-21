@@ -286,7 +286,7 @@ func TestCopyFolderKeepsEveryByte(t *testing.T) {
 		os.WriteFile(filepath.Join(source, name), content, 0o600)
 	}
 	os.MkdirAll(filepath.Join(source, "no-files"), 0o700)
-	if err := copyFolder(source, target); err != nil {
+	if err := copyFolder(source, target, ""); err != nil {
 		t.Fatal(err)
 	}
 	for name, content := range files {
