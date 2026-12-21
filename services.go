@@ -1,8 +1,11 @@
 package main
 
 import (
+	"bytes"
 	"errors"
 	"fmt"
+	"io"
+	"io/fs"
 	"net"
 	"net/http"
 	"os"
@@ -11,6 +14,7 @@ import (
 	"runtime"
 	"strconv"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 
@@ -323,20 +327,101 @@ func readPid(path string) int {
 }
 
 func copyTemplate(template, data string) error {
-	// On APFS, cp -c clones the files: the copy is near instant and shares the template's disk space.
-	if runtime.GOOS == "darwin" && exec.Command("cp", "-c", "-R", template, data).Run() == nil {
+	// On macOS the folder is cloned, which is near instant. Where it cannot be, the files are copied.
+	if cloneFolder(template, data) == nil {
 		return nil
 	}
 	os.RemoveAll(data)
-	err := os.CopyFS(data, os.DirFS(template))
-	if err == nil {
-		// Postgres refuses a data folder that other users can read.
-		err = os.Chmod(data, 0o700)
-	}
-	if err != nil {
+	if err := copyFolder(template, data); err != nil {
 		return fmt.Errorf("Gobag could not copy its Postgres template to %s: %v\nCheck the free space there, then run Gobag again.", data, err)
 	}
 	return nil
+}
+
+// copyFolder copies a folder with several workers at once. The template is about a thousand
+// files, and one worker alone spends most of the start opening and closing them. Folders are
+// private to the user, as Postgres demands of its data folder.
+func copyFolder(source, target string) error {
+	paths := make(chan string, 64)
+	failures := make(chan error, 1)
+	var workers sync.WaitGroup
+	for range min(runtime.NumCPU(), 8) {
+		workers.Add(1)
+		go func() {
+			defer workers.Done()
+			block := make([]byte, len(emptyBlock))
+			for path := range paths {
+				if err := copyFile(filepath.Join(source, path), filepath.Join(target, path), block); err != nil {
+					select {
+					case failures <- err:
+					default:
+					}
+				}
+			}
+		}()
+	}
+	// A folder is visited before the files in it, so each file's folder exists when a worker gets the file.
+	err := filepath.WalkDir(source, func(path string, entry fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		relative, _ := filepath.Rel(source, path)
+		if entry.IsDir() {
+			return os.Mkdir(filepath.Join(target, relative), 0o700)
+		}
+		paths <- relative
+		return nil
+	})
+	close(paths)
+	workers.Wait()
+	select {
+	case failure := <-failures:
+		return failure
+	default:
+		return err
+	}
+}
+
+// copyFile leaves the empty parts of a file unwritten. Postgres fills its 16 MB log file with
+// zeros ahead of use, and about half of that file is still empty. The copy reads the same as the
+// source, and it takes less time and less memory or disk.
+func copyFile(source, target string, block []byte) error {
+	from, err := os.Open(source)
+	if err != nil {
+		return err
+	}
+	defer from.Close()
+	to, err := os.OpenFile(target, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	if err != nil {
+		return err
+	}
+	defer to.Close()
+	size := int64(0)
+	for {
+		count, err := io.ReadFull(from, block)
+		if count > 0 && !isEmpty(block[:count]) {
+			if _, err := to.WriteAt(block[:count], size); err != nil {
+				return err
+			}
+		}
+		size += int64(count)
+		if err == io.EOF || err == io.ErrUnexpectedEOF {
+			break
+		}
+		if err != nil {
+			return err
+		}
+	}
+	if err := to.Truncate(size); err != nil {
+		return err
+	}
+	return to.Close()
+}
+
+var emptyBlock = make([]byte, 256<<10)
+
+func isEmpty(block []byte) bool {
+	return bytes.Equal(block, emptyBlock[:len(block)])
 }
 
 // launch starts a server and waits until it answers. When the server exits first, another
@@ -376,7 +461,7 @@ func (s *server) launch(folder string, usual int) error {
 
 // answered waits until the server answers. It reports false when the server exits or a minute passes.
 func (s *server) answered() bool {
-	for deadline := time.Now().Add(time.Minute); time.Now().Before(deadline); time.Sleep(5 * time.Millisecond) {
+	for deadline := time.Now().Add(time.Minute); time.Now().Before(deadline); time.Sleep(time.Millisecond) {
 		select {
 		case <-s.exited:
 			return false

@@ -2,6 +2,7 @@ package main
 
 import (
 	"bufio"
+	"bytes"
 	"fmt"
 	"net"
 	"os"
@@ -265,6 +266,38 @@ func TestUp(t *testing.T) {
 			t.Errorf("after %v, up ended with exit code %d, want %d", signal, code, want)
 		}
 		expectNoLeftovers(t, temporary, nil)
+	}
+}
+
+// The copy skips the empty parts of files. A wrong skip would hand Postgres a damaged database.
+func TestCopyFolderKeepsEveryByte(t *testing.T) {
+	source, target := filepath.Join(t.TempDir(), "source"), filepath.Join(t.TempDir(), "target")
+	block := len(emptyBlock)
+	text := bytes.Repeat([]byte("gobag"), block)
+	files := map[string][]byte{
+		"empty":             {},
+		"small":             []byte("PG_VERSION"),
+		"inner/zeros":       make([]byte, 3*block+17),
+		"inner/gap":         append(append(text[:block+5:block+5], make([]byte, 2*block)...), text...),
+		"inner/deep/ending": append(text[:2*block:2*block], make([]byte, block+1)...),
+	}
+	for name, content := range files {
+		os.MkdirAll(filepath.Dir(filepath.Join(source, name)), 0o700)
+		os.WriteFile(filepath.Join(source, name), content, 0o600)
+	}
+	os.MkdirAll(filepath.Join(source, "no-files"), 0o700)
+	if err := copyFolder(source, target); err != nil {
+		t.Fatal(err)
+	}
+	for name, content := range files {
+		if copied, err := os.ReadFile(filepath.Join(target, name)); err != nil || !bytes.Equal(copied, content) {
+			t.Errorf("%s differs after the copy: %v, %d bytes, want %d", name, err, len(copied), len(content))
+		}
+	}
+	for _, folder := range []string{"", "inner/deep", "no-files"} {
+		if info, err := os.Stat(filepath.Join(target, folder)); err != nil || info.Mode().Perm() != 0o700 {
+			t.Errorf("folder %q is missing or not private: %v", folder, err)
+		}
 	}
 }
 
