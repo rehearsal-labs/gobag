@@ -1,0 +1,112 @@
+name: CI
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build and test (${{ matrix.target }})
+    strategy:
+      fail-fast: false
+      matrix: &native
+        include:
+          - { runner: macos-15, target: darwin-arm64 }
+          - { runner: ubuntu-24.04, target: linux-x64 }
+          - { runner: ubuntu-24.04-arm, target: linux-arm64 }
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    steps:
+      - &checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - &node
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: false
+      - name: Build the bundle
+        run: |
+          test "$(node -p 'process.platform + "-" + process.arch')" = "${{ matrix.target }}"
+          bash scripts/bundle.sh
+      - name: Check Go
+        run: |
+          test -z "$(gofmt -l .)"
+          go vet ./...
+      - name: Test against the bundle
+        run: |
+          npm ci --prefix examples/node --no-audit --no-fund
+          go test -count=1 ./...
+      # A tar archive keeps the execute permissions that an artifact upload drops.
+      - name: Archive the bundle
+        run: tar -czf bundle-${{ matrix.target }}.tar.gz -C build ${{ matrix.target }}
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: bundle-${{ matrix.target }}
+          path: bundle-${{ matrix.target }}.tar.gz
+          if-no-files-found: error
+          retention-days: 3
+
+  package:
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - *checkout
+      - *node
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: bundle-*
+          path: build
+          merge-multiple: true
+      - name: Assemble the npm packages
+        run: |
+          for archive in build/bundle-*.tar.gz; do tar -xzf "$archive" -C build; done
+          node npm/assemble.cjs
+          test "$(ls dist/rehearsal-labs-gobag-*.tgz | wc -l)" -eq 3
+          (cd dist && sha256sum *.tgz > SHA256SUMS)
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: gobag-release
+          path: dist/
+          if-no-files-found: error
+          retention-days: 7
+
+  install:
+    needs: package
+    name: Install (${{ matrix.target }})
+    strategy:
+      fail-fast: false
+      matrix: *native
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 10
+    steps:
+      - *checkout
+      - *node
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: gobag-release
+          path: dist
+      - name: Install the packed archives offline and run Gobag
+        run: |
+          (cd dist && shasum -a 256 -c SHA256SUMS)
+          bash tests/package.sh
+
+  verified:
+    if: always()
+    needs: [build, package, install]
+    runs-on: ubuntu-24.04
+    steps:
+      - run: |
+          test "${{ needs.build.result }}" = success
+          test "${{ needs.package.result }}" = success
+          test "${{ needs.install.result }}" = success
