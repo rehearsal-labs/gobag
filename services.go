@@ -221,8 +221,10 @@ func createTemplate(bundle, cache, template string) error {
 	fmt.Fprintln(os.Stderr, "Gobag is setting up Postgres. This happens once for each Gobag version.")
 	partial := template + ".partial"
 	os.RemoveAll(partial)
+	// ICU sorts the same on macOS and Linux. Its "shifted" variant skips punctuation when it
+	// compares, as the en_US.utf8 of the Docker image does, so queue2 sorts before queue_aaa.
 	initdb := exec.Command(filepath.Join(bundle, "postgres", "bin", "initdb"), "-D", partial, "-U", "postgres",
-		"-A", "trust", "-E", "UTF8", "--locale=C", "--locale-provider=icu", "--icu-locale=und", "--no-sync", "--no-instructions")
+		"-A", "trust", "-E", "UTF8", "--locale=C", "--locale-provider=icu", "--icu-locale=und-u-ka-shifted", "--no-sync", "--no-instructions")
 	if output, err := initdb.CombinedOutput(); err != nil {
 		return fmt.Errorf("Postgres could not create its template in %s: %v\n%s\nCheck that this folder can be written, then run Gobag again.", cache, err, output)
 	}

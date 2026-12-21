@@ -454,6 +454,7 @@ func postgresChecks(port int) int {
 			"create index on people (email); analyze people; select count(*) from people", "500"},
 		{"index", "set enable_seqscan = off; explain select id from people where email = 'person250@example.com'", "Index"},
 		{"collation", "select string_agg(word, ' ' order by word) from (values ('b'), ('B'), ('a'), ('A')) as words(word)", "a A b B"},
+		{"punctuation", "select string_agg(word, ' ' order by word) from (values ('queue_aaa'), ('queue2'), ('queue-b')) as words(word)", "queue2 queue_aaa queue-b"},
 		{"case", "select lower('ÉCOLE')", "école"},
 		{"xml", "select xpath('/a/text()', '<a>gobag</a>'::xml)::text", "{gobag}"},
 		{"client encoding", "set client_encoding = 'LATIN1'; select 'é'", "\xe9"},
