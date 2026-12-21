@@ -515,7 +515,8 @@ func (s *server) answered() bool {
 }
 
 func (s *server) stop() {
-	if s == nil || s.command == nil {
+	// A program that could not be started has no process.
+	if s == nil || s.command == nil || s.command.Process == nil {
 		return
 	}
 	s.command.Process.Signal(s.quit)
