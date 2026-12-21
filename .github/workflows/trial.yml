@@ -1,0 +1,103 @@
+name: Trial
+# Runs other projects' own test suites with Gobag in place of their Docker services.
+# It lives on trial branches only and never runs for main.
+on:
+  push:
+    branches: ['trial/**']
+
+permissions:
+  contents: read
+  actions: read
+
+env:
+  # The CI run on main whose packed archives are installed here.
+  GOBAG_CI_RUN: '50907411498'
+
+jobs:
+  suite:
+    name: ${{ matrix.name }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: graphile-worker, repository: graphile/worker, mode: run, node: '24' }
+          - { name: pg-boss, repository: timgit/pg-boss, mode: run, node: '24' }
+          - { name: node-pg-migrate, repository: salsita/node-pg-migrate, mode: run, node: '24' }
+          - { name: river, repository: riverqueue/river, mode: run, node: '24', go: stable }
+          - { name: bullmq, repository: taskforcesh/bullmq, mode: up, node: '24' }
+          - { name: asynq, repository: hibiken/asynq, mode: up, node: '24', go: stable }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: gobag
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: ${{ matrix.node }}
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        if: matrix.go
+        with:
+          go-version: ${{ matrix.go }}
+          cache: false
+      - name: Install Gobag from the packed archives
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh run download "$GOBAG_CI_RUN" -R "$GITHUB_REPOSITORY" -n gobag-release -D dist
+          (cd dist && sha256sum -c SHA256SUMS)
+          npm install --prefix "$RUNNER_TEMP/gobag" --no-audit --no-fund \
+            dist/gobag-0.1.0.tgz dist/rehearsal-labs-gobag-linux-x64-0.1.0.tgz
+          echo "$RUNNER_TEMP/gobag/node_modules/.bin" >> "$GITHUB_PATH"
+          "$RUNNER_TEMP/gobag/node_modules/.bin/gobag" demo
+      - name: Fetch the project
+        run: |
+          git clone --depth 1 "https://github.com/${{ matrix.repository }}" project
+          echo "commit=$(git -C project rev-parse HEAD)" >> "$GITHUB_ENV"
+      - name: Install the project
+        working-directory: project
+        run: bash "$GITHUB_WORKSPACE/gobag/trial/${{ matrix.name }}.install.sh"
+      - name: Run the project's tests with gobag run
+        if: matrix.mode == 'run'
+        working-directory: project
+        run: |
+          started=$(date +%s)
+          status=0
+          gobag run -- bash "$GITHUB_WORKSPACE/gobag/trial/${{ matrix.name }}.test.sh" || status=$?
+          echo "status=$status" >> "$GITHUB_ENV"
+          echo "seconds=$(( $(date +%s) - started ))" >> "$GITHUB_ENV"
+      - name: Run the project's tests with gobag up
+        if: matrix.mode == 'up'
+        working-directory: project
+        run: |
+          gobag up > "$RUNNER_TEMP/up.log" 2>&1 &
+          gobag=$!
+          tries=0
+          until grep -q 'Ctrl-C' "$RUNNER_TEMP/up.log"; do
+            tries=$((tries + 1))
+            if [ "$tries" -gt 600 ] || ! kill -0 "$gobag" 2>/dev/null; then cat "$RUNNER_TEMP/up.log"; exit 1; fi
+            sleep 0.1
+          done
+          cat "$RUNNER_TEMP/up.log"
+          # These suites reach Redis at its usual port, so that port must be the one Gobag took.
+          grep -q 'REDIS_URL=redis://127.0.0.1:6379$' "$RUNNER_TEMP/up.log"
+          started=$(date +%s)
+          status=0
+          bash "$GITHUB_WORKSPACE/gobag/trial/${{ matrix.name }}.test.sh" || status=$?
+          echo "status=$status" >> "$GITHUB_ENV"
+          echo "seconds=$(( $(date +%s) - started ))" >> "$GITHUB_ENV"
+          kill -TERM "$gobag"
+          wait "$gobag" || true
+      - name: Report
+        if: always()
+        run: |
+          left=$(ps -eo args | grep -E 'gobag-(run|new)-' | grep -v grep | wc -l)
+          {
+            echo "### ${{ matrix.name }}"
+            echo "- project: ${{ matrix.repository }} at ${commit:-unknown}"
+            echo "- how: gobag ${{ matrix.mode }}"
+            echo "- exit code of the test command: ${status:-did not run}"
+            echo "- seconds: ${seconds:-}"
+            echo "- Gobag servers left running: $left"
+          } >> "$GITHUB_STEP_SUMMARY"
+          test "${status:-1}" = 0 && test "$left" = 0
