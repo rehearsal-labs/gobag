@@ -1,0 +1,18 @@
+{
+  "name": "gobag",
+  "version": "0.1.0",
+  "description": "Postgres, Redis, S3 and Kafka for a project's tests, without Docker",
+  "license": "Apache-2.0",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/rehearsal-labs/gobag.git"
+  },
+  "bin": { "gobag": "npm/gobag.cjs" },
+  "files": ["npm/gobag.cjs", "setup.md", "LICENSE", "README.md"],
+  "optionalDependencies": {
+    "@rehearsal-labs/gobag-darwin-arm64": "0.1.0",
+    "@rehearsal-labs/gobag-linux-arm64": "0.1.0",
+    "@rehearsal-labs/gobag-linux-x64": "0.1.0"
+  },
+  "engines": { "node": ">=20" }
+}
