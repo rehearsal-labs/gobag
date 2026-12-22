@@ -5,6 +5,6 @@ package main
 import "errors"
 
 // cloneFolder exists on macOS only.
-func cloneFolder(source, target, skipped string) error {
+func cloneFolder(source, target string) error {
 	return errors.ErrUnsupported
 }

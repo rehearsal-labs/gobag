@@ -2,9 +2,7 @@
 package main
 
 import (
-	"errors"
 	"fmt"
-	"io/fs"
 	"os"
 	"os/exec"
 	"os/signal"
@@ -52,6 +50,8 @@ func main() {
 		os.Exit(up())
 	case len(arguments) == 1 && arguments[0] == "demo":
 		os.Exit(demo())
+	case len(arguments) > 0 && arguments[0] == internalArgument:
+		os.Exit(internal(arguments[1:]))
 	default:
 		fmt.Fprint(os.Stderr, help)
 		os.Exit(2)
@@ -100,25 +100,47 @@ func run(command []string) int {
 			environment = append(environment, setting)
 		}
 	}
-	child := exec.Command(command[0], command[1:]...)
+	child := exec.Command(started.watcher.Path, append([]string{internalArgument, starterRole}, command...)...)
 	child.Env, child.Stdin, child.Stdout, child.Stderr = environment, os.Stdin, os.Stdout, os.Stderr
+	child.ExtraFiles = []*os.File{started.pipe}
+	// With a process group of its own, the whole command can be signalled in one step. In a
+	// terminal it stays in Gobag's group instead, because the terminal sends Ctrl-C and Ctrl-Z to
+	// one group and lets only that group read.
+	ownGroup := foregroundGroup() == 0
+	child.SysProcAttr = &syscall.SysProcAttr{Setpgid: ownGroup}
 	if err := child.Start(); err != nil {
-		fmt.Fprintf(os.Stderr, "Gobag could not start %s: %v\nCheck the command's name and that it can run.\n", command[0], err)
-		// The shell's own codes: 126 for a command that may not run, 127 for one that is not found.
-		if errors.Is(err, fs.ErrPermission) {
-			return 126
-		}
+		fmt.Fprintf(os.Stderr, "Gobag could not start %s: %v\nRun Gobag again.\n", command[0], err)
 		return 127
 	}
+	processes := newTree(processOf(child.Process.Pid))
 	exited := make(chan struct{})
 	go func() { child.Wait(); close(exited) }()
+	var overdue <-chan time.Time
+	killed := false
 	for {
 		select {
 		case received := <-signals:
-			if received != syscall.SIGINT || !interruptedFromTerminal() {
-				child.Process.Signal(received)
+			// The terminal has sent its Ctrl-C to the command already, and the command decides
+			// what that means. Any other signal asks Gobag itself to end soon.
+			if received != syscall.SIGINT || ownGroup || foregroundGroup() != unix.Getpgrp() {
+				processes.signal(received.(syscall.Signal))
+				if overdue == nil {
+					overdue = time.After(commandGrace)
+				}
 			}
+		case <-overdue:
+			if killed {
+				// Only the system itself can still hold the command.
+				return 128 + int(syscall.SIGKILL)
+			}
+			killed, overdue = true, time.After(stopLimit)
+			fmt.Fprintf(os.Stderr, "Gobag killed %s, because it was still running %v after the stop signal.\n", command[0], commandGrace)
+			processes.signal(syscall.SIGKILL)
+		case <-started.ended:
+			started.reportEnded()
 		case <-exited:
+			// A server that ended may be the reason why the command ended.
+			started.reportEnded()
 			if status := child.ProcessState.Sys().(syscall.WaitStatus); status.Signaled() {
 				return 128 + int(status.Signal())
 			}
@@ -140,11 +162,17 @@ func up() int {
 	}
 	table.Flush()
 	fmt.Println("\nPress Ctrl-C to stop.")
-	// Ctrl-C is how up is meant to end. Any other signal is reported as one.
-	if received := <-signals; received != syscall.SIGINT {
-		return 128 + int(received.(syscall.Signal))
+	select {
+	case <-started.ended:
+		started.reportEnded()
+		return 1
+	case received := <-signals:
+		// Ctrl-C is how up is meant to end. Any other signal is reported as one.
+		if received != syscall.SIGINT {
+			return 128 + int(received.(syscall.Signal))
+		}
+		return 0
 	}
-	return 0
 }
 
 func demo() int {
@@ -165,21 +193,31 @@ func demo() int {
 		{"sent and received a message", func() error { return demoKafka(started.kafkaPort) }},
 	}
 	failed := false
-	table := tabwriter.NewWriter(os.Stdout, 0, 0, 3, ' ', 0)
+	var results, times [4]string
 	for index, check := range checks {
 		checkBegan := time.Now()
-		result := check.did
+		results[index] = check.did
 		if err := check.run(); err != nil {
-			result, failed = "failed: "+err.Error(), true
+			results[index], failed = "failed: "+err.Error(), true
 		}
-		fmt.Fprintf(table, "%s\t%s\t%s\t%.1f ms\n", labels[index].name, labels[index].kind, result, time.Since(checkBegan).Seconds()*1000)
+		times[index] = fmt.Sprintf("%.1f ms", time.Since(checkBegan).Seconds()*1000)
+	}
+	// A server can also end after its own check has passed.
+	for index, one := range []*server{started.postgres, started.valkey} {
+		if one.hasEnded() {
+			results[index], failed = "failed: "+one.name+" stopped", true
+		}
+	}
+	table := tabwriter.NewWriter(os.Stdout, 0, 0, 3, ' ', 0)
+	for index := range checks {
+		fmt.Fprintf(table, "%s\t%s\t%s\t%s\n", labels[index].name, labels[index].kind, results[index], times[index])
 	}
 	table.Flush()
-	if err := started.stop(); err != nil {
-		fmt.Fprintf(os.Stderr, "\nGobag stopped the services but could not delete %s: %v\nDelete that folder by hand.\n", started.folder, err)
-		failed = true
-	} else {
+	started.reportEnded()
+	if started.stop() {
 		fmt.Println("\nGobag stopped the services and deleted their temporary folder.")
+	} else {
+		failed = true
 	}
 	if code, stopped := signalled(signals); stopped {
 		return code
@@ -200,14 +238,14 @@ func signalled(signals chan os.Signal) (int, bool) {
 	}
 }
 
-// interruptedFromTerminal reports whether a Ctrl-C came from the terminal. The terminal sends it
-// to the whole foreground process group, so the command has it already.
-func interruptedFromTerminal() bool {
+// foregroundGroup returns the process group that Gobag's terminal sends its Ctrl-C to, or 0
+// when Gobag has no terminal.
+func foregroundGroup() int {
 	terminal, err := os.Open("/dev/tty")
 	if err != nil {
-		return false
+		return 0
 	}
 	defer terminal.Close()
-	group, err := unix.IoctlGetInt(int(terminal.Fd()), unix.TIOCGPGRP)
-	return err == nil && group == unix.Getpgrp()
+	group, _ := unix.IoctlGetInt(int(terminal.Fd()), unix.TIOCGPGRP)
+	return group
 }

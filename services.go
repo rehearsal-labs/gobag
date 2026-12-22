@@ -1,20 +1,16 @@
 package main
 
 import (
-	"bytes"
 	"errors"
 	"fmt"
-	"io"
-	"io/fs"
+	"math/rand/v2"
 	"net"
 	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
-	"runtime"
 	"strconv"
 	"strings"
-	"sync"
 	"syscall"
 	"time"
 
@@ -27,28 +23,39 @@ import (
 // so a later Gobag knows the run is over when it can take the lock. A folder gets its run name
 // only once its lock is held, so no other Gobag ever sees a run folder without a held lock.
 const (
-	newFolderPattern = "gobag-new-*"
-	runFolderPrefix  = "gobag-run-"
-	lockName         = "lock"
-	postgresData     = "postgres"
-	valkeyData       = "valkey"
-	issues           = "https://github.com/rehearsal-labs/gobag/issues"
+	newFolderPrefix = "gobag-new-"
+	runFolderPrefix = "gobag-run-"
+	lockName        = "lock"
+	postgresData    = "postgres"
+	valkeyData      = "valkey"
+	stopLimit       = 10 * time.Second
+	issues          = "https://github.com/rehearsal-labs/gobag/issues"
 )
+
+// quitSignals holds how each program that Gobag starts is stopped. The data is thrown away, so
+// Postgres may stop at once with SIGQUIT and skip its checkpoint, but it needs the moment to give
+// its shared memory back. Valkey holds nothing outside its folder. SIGKILL stops it at once even
+// when it is stuck in a script or a test has set a password.
+var quitSignals = map[string]syscall.Signal{"postgres": syscall.SIGQUIT, "valkey-server": syscall.SIGKILL, "initdb": syscall.SIGTERM}
 
 type server struct {
 	name      string
 	program   string
 	arguments func(port int) []string
 	ready     func(s *server) bool
-	quit      syscall.Signal
 	command   *exec.Cmd
 	exited    chan struct{}
 	port      int
+	log       string
+	reported  bool
 }
 
 type services struct {
 	folder    string
 	lock      *os.File
+	watcher   *exec.Cmd
+	pipe      *os.File
+	ended     chan struct{} // gets one value for each server that ends
 	postgres  *server
 	valkey    *server
 	s3        *http.Server
@@ -70,40 +77,44 @@ func start(usual bool) (*services, error) {
 		return nil, fmt.Errorf("Gobag could not find its own files: %v\nInstall gobag again.", err)
 	}
 	bundle := filepath.Dir(executable)
-	template, folder, lock, err := prepare(bundle)
+	started, err := prepare(executable)
 	if err != nil {
 		return nil, err
 	}
-	started := &services{folder: folder, lock: lock}
 	ports := [4]int{}
 	if usual {
 		ports = [4]int{5432, 6379, 9000, 9092}
 	}
 
-	data := filepath.Join(folder, postgresData)
-	// The data is thrown away, so Postgres may stop at once with SIGQUIT and skip its checkpoint.
+	data := filepath.Join(started.folder, postgresData)
 	started.postgres = &server{name: "Postgres", program: filepath.Join(bundle, "postgres", "bin", "postgres"),
-		quit: syscall.SIGQUIT, ready: func(*server) bool { return postgresReady(data) },
+		ready: func(*server) bool { return postgresReady(data) },
 		arguments: func(port int) []string {
 			return []string{"-D", data, "-p", strconv.Itoa(port),
 				"-c", "listen_addresses=127.0.0.1", "-c", "unix_socket_directories=",
 				"-c", "fsync=off", "-c", "synchronous_commit=off", "-c", "full_page_writes=off"}
 		}}
 	postgresStarted := make(chan error, 1)
-	go func() { postgresStarted <- started.startPostgres(template, data, ports[0]) }()
+	go func() {
+		err := createData(bundle, filepath.Dir(started.folder), data)
+		if err == nil {
+			err = started.postgres.launch(started.folder, ports[0])
+		}
+		postgresStarted <- err
+	}()
 
 	// Both servers name a folder inside the run folder in their command line. That proves later
 	// that a leftover process is this run's.
-	valkeyFolder := filepath.Join(folder, valkeyData)
+	valkeyFolder := filepath.Join(started.folder, valkeyData)
 	started.valkey = &server{name: "Valkey", program: filepath.Join(bundle, "valkey-server"),
-		quit: syscall.SIGTERM, ready: valkeyReady,
+		ready: valkeyReady,
 		arguments: func(port int) []string {
 			return []string{"--port", strconv.Itoa(port), "--bind", "127.0.0.1", "--save", "", "--appendonly", "no",
 				"--dir", valkeyFolder, "--set-proc-title", "no"}
 		}}
 	valkeyError := os.Mkdir(valkeyFolder, 0o700)
 	if valkeyError == nil {
-		valkeyError = started.valkey.launch(folder, ports[1])
+		valkeyError = started.valkey.launch(started.folder, ports[1])
 	}
 
 	s3Listener, s3Error := listen(ports[2])
@@ -127,6 +138,9 @@ func start(usual bool) (*services, error) {
 		started.stop()
 		return nil, err
 	}
+	for _, one := range []*server{started.postgres, started.valkey} {
+		go func() { <-one.exited; started.ended <- struct{}{} }()
+	}
 	return started, nil
 }
 
@@ -146,114 +160,115 @@ func (s *services) environment() []string {
 	}
 }
 
-// stop stops the four services and deletes the run folder. The error says the folder is still there.
-func (s *services) stop() error {
-	if s.s3 != nil {
-		s.s3.Close()
+// stop stops the four services and deletes the run folder. When it cannot, it tells the person,
+// and the watcher tries again after Gobag has ended.
+func (s *services) stop() bool {
+	standIns := make(chan struct{})
+	go func() {
+		defer close(standIns)
+		if s.s3 != nil {
+			s.s3.Close()
+		}
+		if s.kafka != nil {
+			s.kafka.Close()
+		}
+	}()
+	select {
+	case <-standIns:
+	case <-time.After(5 * time.Second):
+		// They run inside Gobag, so they are gone at the latest when Gobag ends.
 	}
-	if s.kafka != nil {
-		s.kafka.Close()
+	err := errors.Join(s.postgres.stop(), s.valkey.stop())
+	if left := os.RemoveAll(s.folder); left != nil {
+		err = errors.Join(err, fmt.Errorf("Gobag could not delete %s: %v\nDelete that folder by hand.", s.folder, left))
 	}
-	s.postgres.stop()
-	// Valkey looks for a stop signal only ten times a second, but obeys a command at once. The
-	// signal still stops it when it refuses the command, as it does once a test sets a password.
-	if valkeyReady(s.valkey) {
-		valkey(s.valkey.port, "SHUTDOWN", "NOSAVE")
-	}
-	s.valkey.stop()
-	err := os.RemoveAll(s.folder)
 	s.lock.Close()
-	return err
+	if err == nil {
+		fmt.Fprintln(s.pipe, finished)
+	} else {
+		fmt.Fprintln(os.Stderr, err)
+	}
+	s.pipe.Close()
+	gone := make(chan struct{})
+	go func() { s.watcher.Wait(); close(gone) }()
+	select {
+	case <-gone:
+	case <-time.After(time.Second):
+	}
+	return err == nil
 }
 
-// prepare cleans up after runs that ended without stopping their services, creates the Postgres
-// template on the first run of this version, and makes this run's folder.
-func prepare(bundle string) (template, folder string, lock *os.File, err error) {
-	cache, err := os.UserCacheDir()
-	if err == nil {
-		cache = filepath.Join(cache, "gobag")
-		err = os.MkdirAll(filepath.Join(cache, version), 0o755)
+// reportEnded tells the person about each server that ended by itself since the last call.
+func (s *services) reportEnded() {
+	for _, one := range []*server{s.postgres, s.valkey} {
+		if one.hasEnded() && !one.reported {
+			one.reported = true
+			fmt.Fprintf(os.Stderr, "%s stopped during the run (%v). The end of its log:\n%s\nRun Gobag again. If %s stops the same way, report these lines at %s.\n",
+				one.name, one.command.ProcessState, one.endOfLog(), one.name, issues)
+		}
 	}
-	if err != nil {
-		return "", "", nil, fmt.Errorf("Gobag could not use its cache folder: %v\nCheck that the folder can be written, then run Gobag again.", err)
-	}
+}
+
+// prepare cleans up after runs that nothing else cleaned up, starts this run's watcher and makes
+// this run's folder.
+func prepare(executable string) (*services, error) {
 	// The servers' command lines hold the real path, so leftovers are looked up by the real path too.
-	temporary := os.TempDir()
+	temporary, err := filepath.Abs(os.TempDir())
+	if err != nil {
+		return nil, fmt.Errorf("Gobag could not find the temporary folder: %v\nCheck TMPDIR, then run Gobag again.", err)
+	}
 	if realPath, err := filepath.EvalSymlinks(temporary); err == nil {
 		temporary = realPath
 	}
 	removeLeftovers(temporary)
 
-	template = filepath.Join(cache, version, postgresData)
-	if err := createTemplate(bundle, cache, template); err != nil {
-		return "", "", nil, err
+	started := &services{ended: make(chan struct{}, 2),
+		folder: filepath.Join(temporary, runFolderPrefix+strconv.FormatUint(rand.Uint64(), 36))}
+	if err := started.startWatcher(executable); err != nil {
+		return nil, fmt.Errorf("Gobag could not start the process that cleans up after it: %v\nRun Gobag again.", err)
 	}
-
-	folder, err = os.MkdirTemp(temporary, newFolderPattern)
+	folder := unnamed(started.folder)
+	err = os.Mkdir(folder, 0o700)
 	if err == nil {
-		lock, err = lockFile(filepath.Join(folder, lockName), true)
+		started.lock, err = lockFile(filepath.Join(folder, lockName), time.Second)
 	}
 	if err == nil {
-		runFolder := filepath.Join(temporary, runFolderPrefix+strings.TrimPrefix(filepath.Base(folder), strings.TrimSuffix(newFolderPattern, "*")))
-		if err = os.Rename(folder, runFolder); err == nil {
-			return template, runFolder, lock, nil
-		}
-		lock.Close()
+		err = os.Rename(folder, started.folder)
 	}
-	os.RemoveAll(folder)
-	return "", "", nil, fmt.Errorf("Gobag could not create its folder in %s: %v\nCheck that the folder can be written and has free space, then run Gobag again.", temporary, err)
-}
-
-// createTemplate runs initdb once for each Gobag version. A lock in the cache folder keeps two
-// Gobags from creating the same template at the same time.
-func createTemplate(bundle, cache, template string) error {
-	if _, err := os.Stat(template); err == nil {
-		return nil
-	}
-	lock, err := lockFile(filepath.Join(cache, lockName), true)
 	if err != nil {
-		return fmt.Errorf("Gobag could not lock its cache folder %s: %v\nCheck that the folder can be written, then run Gobag again.", cache, err)
+		// The watcher deletes what there is.
+		started.pipe.Close()
+		return nil, fmt.Errorf("Gobag could not create its folder in %s: %v\nCheck that the folder can be written and has free space, then run Gobag again.", temporary, err)
 	}
-	defer lock.Close()
-	if _, err := os.Stat(template); err == nil {
-		return nil
-	}
-	fmt.Fprintln(os.Stderr, "Gobag is setting up Postgres. This happens once for each Gobag version.")
-	partial := template + ".partial"
-	os.RemoveAll(partial)
-	// ICU sorts the same on macOS and Linux. Its "shifted" variant skips punctuation when it
-	// compares, as the en_US.utf8 of the Docker image does, so queue2 sorts before queue_aaa.
-	initdb := exec.Command(filepath.Join(bundle, "postgres", "bin", "initdb"), "-D", partial, "-U", "postgres",
-		"-A", "trust", "-E", "UTF8", "--locale=C", "--locale-provider=icu", "--icu-locale=und-u-ka-shifted", "--no-sync", "--no-instructions")
-	if output, err := initdb.CombinedOutput(); err != nil {
-		return fmt.Errorf("Postgres could not create its template in %s: %v\n%s\nCheck that this folder can be written, then run Gobag again.", cache, err, output)
-	}
-	if err := os.Rename(partial, template); err != nil {
-		return fmt.Errorf("Gobag could not save its Postgres template in %s: %v\nCheck that this folder can be written, then run Gobag again.", cache, err)
-	}
-	return nil
+	return started, nil
 }
 
-func lockFile(path string, wait bool) (*os.File, error) {
+// unnamed is what a run's folder is called until its lock is held.
+func unnamed(folder string) string {
+	return filepath.Join(filepath.Dir(folder), newFolderPrefix+strings.TrimPrefix(filepath.Base(folder), runFolderPrefix))
+}
+
+// lockFile takes a lock, and tries for as long as the wait says when another process holds it.
+func lockFile(path string, wait time.Duration) (*os.File, error) {
 	file, err := os.OpenFile(path, os.O_RDWR|os.O_CREATE, 0o600)
 	if err != nil {
 		return nil, err
 	}
-	how := syscall.LOCK_EX
-	if !wait {
-		how |= syscall.LOCK_NB
+	for deadline := time.Now().Add(wait); ; time.Sleep(10 * time.Millisecond) {
+		err := syscall.Flock(int(file.Fd()), syscall.LOCK_EX|syscall.LOCK_NB)
+		if err == nil {
+			return file, nil
+		}
+		if (err != syscall.EWOULDBLOCK && err != syscall.EINTR) || time.Now().After(deadline) {
+			file.Close()
+			return nil, fmt.Errorf("could not lock %s: %w", path, err)
+		}
 	}
-	if err := syscall.Flock(int(file.Fd()), how); err != nil {
-		file.Close()
-		return nil, err
-	}
-	return file, nil
 }
 
-// removeLeftovers stops the servers of runs whose Gobag was killed and deletes their folders.
+// removeLeftovers cleans up after runs whose Gobag and watcher were both killed.
 func removeLeftovers(temporary string) {
-	folders, _ := filepath.Glob(filepath.Join(temporary, runFolderPrefix+"*"))
-	for _, folder := range folders {
+	for _, folder := range entries(temporary, runFolderPrefix) {
 		if !isOwnFolder(folder) {
 			continue
 		}
@@ -261,23 +276,30 @@ func removeLeftovers(temporary string) {
 		if info, err := os.Lstat(filepath.Join(folder, lockName)); err != nil || !info.Mode().IsRegular() {
 			continue
 		}
-		lock, err := lockFile(filepath.Join(folder, lockName), false)
-		if err != nil {
-			continue
+		if lock, err := lockFile(filepath.Join(folder, lockName), 0); err == nil {
+			clean(folder)
+			lock.Close()
 		}
-		stopLeftover(folder, readPid(pidPath(folder, "Postgres")), syscall.SIGQUIT)
-		stopLeftover(folder, readPid(pidPath(folder, "Valkey")), syscall.SIGTERM)
-		os.RemoveAll(folder)
-		lock.Close()
 	}
 	// A Gobag killed before its folder got a run name leaves it behind with no server in it. A
 	// starting Gobag renames its folder within a moment, so one that is a minute old is abandoned.
-	unnamed, _ := filepath.Glob(filepath.Join(temporary, newFolderPattern))
-	for _, folder := range unnamed {
+	for _, folder := range entries(temporary, newFolderPrefix) {
 		if info, err := os.Lstat(folder); err == nil && isOwnFolder(folder) && time.Since(info.ModTime()) > time.Minute {
 			os.RemoveAll(folder)
 		}
 	}
+}
+
+// entries lists the paths in a folder whose names start with the prefix.
+func entries(folder, prefix string) []string {
+	var paths []string
+	found, _ := os.ReadDir(folder)
+	for _, entry := range found {
+		if strings.HasPrefix(entry.Name(), prefix) {
+			paths = append(paths, filepath.Join(folder, entry.Name()))
+		}
+	}
+	return paths
 }
 
 // isOwnFolder reports whether a path is a folder as this user's Gobag makes it: a real folder,
@@ -292,185 +314,12 @@ func isOwnFolder(path string) bool {
 	return ok && int(status.Uid) == os.Geteuid()
 }
 
-// stopLeftover stops a process only while its command line names a folder inside the run's folder,
-// because the system reuses process ids and the recorded one may now belong to another program.
-func stopLeftover(folder string, pid int, signal syscall.Signal) {
-	inside := folder + string(filepath.Separator)
-	for wait := 0; pid > 0 && wait < 1000 && strings.Contains(commandLine(pid), inside); wait++ {
-		switch wait {
-		case 0:
-			syscall.Kill(pid, signal)
-		case 500:
-			syscall.Kill(pid, syscall.SIGKILL)
-		}
-		time.Sleep(10 * time.Millisecond)
-	}
-}
-
-func commandLine(pid int) string {
-	if runtime.GOOS == "linux" {
-		arguments, _ := os.ReadFile(fmt.Sprintf("/proc/%d/cmdline", pid))
-		return strings.ReplaceAll(string(arguments), "\x00", " ")
-	}
-	output, _ := exec.Command("ps", "-ww", "-o", "command=", "-p", strconv.Itoa(pid)).Output()
-	return string(output)
-}
-
-// pidPath is where Gobag records a server's process id, for the clean-up after a hard kill.
-func pidPath(folder, name string) string {
-	return filepath.Join(folder, strings.ToLower(name)+".pid")
-}
-
-func readPid(path string) int {
-	content, _ := os.ReadFile(path)
-	pid, _ := strconv.Atoi(strings.TrimSpace(string(content)))
-	return pid
-}
-
-// startPostgres copies the template and starts Postgres on the copy. Nine files in ten belong to
-// the databases, in the folder base, and Postgres needs those only once a client connects. So it
-// starts as soon as the other files are there, and base is copied meanwhile. An empty base stands
-// in until the copy is whole and takes its place in one step, so Postgres never sees half of it.
-func (s *services) startPostgres(template, data string, usual int) error {
-	source, base := filepath.Join(template, "base"), filepath.Join(data, "base")
-	err := copyTemplate(template, data, source)
-	if err == nil {
-		err = os.Mkdir(base, 0o700)
-	}
-	if err != nil {
-		return copyError(data, err)
-	}
-	copied := make(chan struct{})
-	go func() {
-		defer close(copied)
-		whole := filepath.Join(s.folder, "base")
-		if err = copyTemplate(source, whole, ""); err == nil {
-			// os.Rename refuses to replace a folder, even an empty one.
-			err = syscall.Rename(whole, base)
-		}
-	}()
-	if usual > 0 {
-		// A client may already be waiting at the usual port, so Postgres answers there only when
-		// its databases are in place.
-		<-copied
-	}
-	launched := s.postgres.launch(s.folder, usual)
-	if <-copied; err != nil {
-		return copyError(data, err)
-	}
-	return launched
-}
-
-func copyError(data string, err error) error {
-	return fmt.Errorf("Gobag could not copy its Postgres template to %s: %v\nCheck the free space there, then run Gobag again.", data, err)
-}
-
-// copyTemplate copies a folder of the template, without the folder skipped in it.
-func copyTemplate(source, target, skipped string) error {
-	// On macOS the folder is cloned, which is near instant. Where it cannot be, the files are copied.
-	if cloneFolder(source, target, skipped) == nil {
-		return nil
-	}
-	os.RemoveAll(target)
-	return copyFolder(source, target, skipped)
-}
-
-// copyFolder copies a folder with several workers at once. The template is about a thousand
-// files, and one worker alone spends most of the start opening and closing them. Folders are
-// private to the user, as Postgres demands of its data folder.
-func copyFolder(source, target, skipped string) error {
-	paths := make(chan string, 64)
-	failures := make(chan error, 1)
-	var workers sync.WaitGroup
-	for range min(runtime.NumCPU(), 8) {
-		workers.Add(1)
-		go func() {
-			defer workers.Done()
-			block := make([]byte, len(emptyBlock))
-			for path := range paths {
-				if err := copyFile(filepath.Join(source, path), filepath.Join(target, path), block); err != nil {
-					select {
-					case failures <- err:
-					default:
-					}
-				}
-			}
-		}()
-	}
-	// A folder is visited before the files in it, so each file's folder exists when a worker gets the file.
-	err := filepath.WalkDir(source, func(path string, entry fs.DirEntry, err error) error {
-		if err != nil {
-			return err
-		}
-		if path == skipped {
-			return filepath.SkipDir
-		}
-		relative, _ := filepath.Rel(source, path)
-		if entry.IsDir() {
-			return os.Mkdir(filepath.Join(target, relative), 0o700)
-		}
-		paths <- relative
-		return nil
-	})
-	close(paths)
-	workers.Wait()
-	select {
-	case failure := <-failures:
-		return failure
-	default:
-		return err
-	}
-}
-
-// copyFile leaves the empty parts of a file unwritten. Postgres fills its 16 MB log file with
-// zeros ahead of use, and about half of that file is still empty. The copy reads the same as the
-// source, and it takes less time and less memory or disk.
-func copyFile(source, target string, block []byte) error {
-	from, err := os.Open(source)
-	if err != nil {
-		return err
-	}
-	defer from.Close()
-	to, err := os.OpenFile(target, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
-	if err != nil {
-		return err
-	}
-	defer to.Close()
-	size := int64(0)
-	for {
-		count, err := io.ReadFull(from, block)
-		if count > 0 && !isEmpty(block[:count]) {
-			if _, err := to.WriteAt(block[:count], size); err != nil {
-				return err
-			}
-		}
-		size += int64(count)
-		if err == io.EOF || err == io.ErrUnexpectedEOF {
-			break
-		}
-		if err != nil {
-			return err
-		}
-	}
-	if err := to.Truncate(size); err != nil {
-		return err
-	}
-	return to.Close()
-}
-
-// A block stays small, because one of 256 KB for each worker makes Go collect garbage just as the
-// copy starts, and that holds up all workers.
-var emptyBlock = make([]byte, 64<<10)
-
-func isEmpty(block []byte) bool {
-	return bytes.Equal(block, emptyBlock[:len(block)])
-}
-
 // launch starts a server and waits until it answers. When the server exits first, another
-// program probably took the port in the meantime, so it tries again on a new one.
+// program probably took the port in the meantime, so it tries again on a new one. A server that
+// runs but does not answer within a minute would not do so on another port either.
 func (s *server) launch(folder string, usual int) error {
-	logPath := filepath.Join(folder, strings.ToLower(s.name)+".log")
-	log, err := os.OpenFile(logPath, os.O_WRONLY|os.O_CREATE|os.O_APPEND, 0o600)
+	s.log = filepath.Join(folder, strings.ToLower(s.name)+".log")
+	log, err := os.OpenFile(s.log, os.O_WRONLY|os.O_CREATE|os.O_APPEND, 0o600)
 	if err != nil {
 		return fmt.Errorf("Gobag could not write the log of %s: %v\nCheck the free space in %s, then run Gobag again.", s.name, err, folder)
 	}
@@ -482,23 +331,39 @@ func (s *server) launch(folder string, usual int) error {
 		usual = 0
 		s.command, s.exited = exec.Command(s.program, s.arguments(s.port)...), make(chan struct{})
 		s.command.Stdout, s.command.Stderr = log, log
-		// A separate process group keeps a Ctrl-C in the terminal away from the server, so it
-		// stays up while the command handles the Ctrl-C.
-		s.command.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+		s.command.SysProcAttr = serverAttributes(quitSignals[filepath.Base(s.program)])
 		if err := s.command.Start(); err != nil {
 			return fmt.Errorf("Gobag could not start %s: %v\nInstall gobag again.", s.name, err)
 		}
-		os.WriteFile(pidPath(folder, s.name), []byte(strconv.Itoa(s.command.Process.Pid)), 0o600)
 		go func(command *exec.Cmd, exited chan struct{}) { command.Wait(); close(exited) }(s.command, s.exited)
 		if s.answered() {
 			return nil
 		}
-		s.stop()
+		lostPort := s.hasEnded()
+		if err := s.stop(); err != nil {
+			return err
+		}
+		if !lostPort {
+			break
+		}
 	}
-	content, _ := os.ReadFile(logPath)
-	lines := strings.Split(strings.TrimSpace(string(content)), "\n")
 	return fmt.Errorf("%s did not start. The end of its log:\n%s\nRun Gobag again. If %s fails the same way, report these lines at %s.",
-		s.name, strings.Join(lines[max(0, len(lines)-15):], "\n"), s.name, issues)
+		s.name, s.endOfLog(), s.name, issues)
+}
+
+func (s *server) endOfLog() string {
+	content, _ := os.ReadFile(s.log)
+	lines := strings.Split(strings.TrimSpace(string(content)), "\n")
+	return strings.Join(lines[max(0, len(lines)-15):], "\n")
+}
+
+func (s *server) hasEnded() bool {
+	select {
+	case <-s.exited:
+		return true
+	default:
+		return false
+	}
 }
 
 // answered waits until the server answers. It reports false when the server exits or a minute passes.
@@ -516,18 +381,22 @@ func (s *server) answered() bool {
 	return false
 }
 
-func (s *server) stop() {
+// stop asks the server to stop, and kills it when it does not. The signal goes to its process
+// group, because Valkey forks to save its data when a test asks it to.
+func (s *server) stop() error {
 	// A program that could not be started has no process.
-	if s == nil || s.command == nil || s.command.Process == nil {
-		return
+	if s == nil || s.command == nil || s.command.Process == nil || s.hasEnded() {
+		return nil
 	}
-	s.command.Process.Signal(s.quit)
-	select {
-	case <-s.exited:
-	case <-time.After(10 * time.Second):
-		s.command.Process.Kill()
-		<-s.exited
+	for _, signal := range []syscall.Signal{quitSignals[filepath.Base(s.program)], syscall.SIGKILL} {
+		syscall.Kill(-s.command.Process.Pid, signal)
+		select {
+		case <-s.exited:
+			return nil
+		case <-time.After(stopLimit):
+		}
 	}
+	return fmt.Errorf("Gobag could not stop %s. Its process id is %d.", s.name, s.command.Process.Pid)
 }
 
 // postgresReady reads the status line that Postgres writes into postmaster.pid, as pg_ctl does.

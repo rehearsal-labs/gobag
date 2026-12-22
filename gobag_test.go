@@ -4,17 +4,22 @@ import (
 	"bufio"
 	"bytes"
 	"fmt"
+	"io"
 	"net"
 	"os"
 	"os/exec"
+	"os/signal"
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"syscall"
 	"testing"
 	"time"
+	"unsafe"
 )
 
 // The tests run the built bundle. The command they give to gobag run is this test binary again,
@@ -68,16 +73,28 @@ func temporaryFolder(t *testing.T) string {
 	}
 	// When a test fails with servers still running, nothing else would stop them.
 	t.Cleanup(func() {
-		runs, _ := filepath.Glob(filepath.Join(folder, runFolderPrefix+"*"))
-		for _, run := range runs {
-			for _, name := range []string{"Postgres", "Valkey"} {
-				if pid := readPid(pidPath(run, name)); pid > 0 && strings.Contains(commandLine(pid), run+string(filepath.Separator)) {
-					syscall.Kill(pid, syscall.SIGKILL)
-				}
-			}
+		for _, one := range naming(folder) {
+			syscall.Kill(one.pid, syscall.SIGKILL)
 		}
 	})
 	return folder
+}
+
+// naming finds the processes whose command line names a path inside the folder.
+func naming(folder string) []process {
+	return slices.DeleteFunc(processes(), func(one process) bool {
+		return !strings.Contains(strings.Join(arguments(one.pid), " "), folder+string(filepath.Separator))
+	})
+}
+
+// within waits until something is true.
+func within(limit time.Duration, isTrue func() bool) bool {
+	for deadline := time.Now().Add(limit); time.Now().Before(deadline); time.Sleep(10 * time.Millisecond) {
+		if isTrue() {
+			return true
+		}
+	}
+	return isTrue()
 }
 
 // stopAtEnd lets a Gobag that a failed test left running stop its services, as a kill from elsewhere would.
@@ -127,7 +144,7 @@ func TestDemoStopsEverythingWhenItsOutputIsClosed(t *testing.T) {
 	bufio.NewReader(stdout).ReadString('\n')
 	stdout.Close()
 	command.Wait()
-	expectNoLeftovers(t, temporary, nil)
+	expectNoLeftovers(t, temporary)
 }
 
 func TestRunPassesAddressesAndExitCode(t *testing.T) {
@@ -138,20 +155,23 @@ func TestRunPassesAddressesAndExitCode(t *testing.T) {
 		if command.ProcessState.ExitCode() != code {
 			t.Fatalf("exit code %d, want %d:\n%s", command.ProcessState.ExitCode(), code, output)
 		}
-		expectNoLeftovers(t, temporary, nil)
+		expectNoLeftovers(t, temporary)
 	}
 }
 
 func TestRunStopsEverythingAfterSignals(t *testing.T) {
 	for _, signal := range []syscall.Signal{syscall.SIGINT, syscall.SIGTERM} {
 		temporary := temporaryFolder(t)
-		command, pids := startWaiting(t, temporary)
+		command, servers, _ := startWaiting(t, temporary)
+		// A server that does not react cannot hold up the end.
+		syscall.Kill(servers[1].pid, syscall.SIGSTOP)
+		began := time.Now()
 		command.Process.Signal(signal)
 		command.Wait()
-		if code := command.ProcessState.ExitCode(); code != 128+int(signal) {
-			t.Errorf("after %v the exit code is %d, want %d", signal, code, 128+int(signal))
+		if code, took := command.ProcessState.ExitCode(), time.Since(began); code != 128+int(signal) || took > 5*time.Second {
+			t.Errorf("after %v Gobag ended with exit code %d in %v, want %d at once", signal, code, took, 128+int(signal))
 		}
-		expectNoLeftovers(t, temporary, pids)
+		expectNoLeftovers(t, temporary)
 	}
 }
 
@@ -176,31 +196,103 @@ func TestTwoRunsAtOnce(t *testing.T) {
 	}
 }
 
-func TestNextStartCleansUpAfterHardKill(t *testing.T) {
+// The watcher cleans up after a kill of Gobag, wherever in the start it lands. SIGQUIT ends Gobag
+// inside Go's own runtime, as a panic does.
+func TestHardKillLeavesNothing(t *testing.T) {
+	runQuietly(t, temporaryFolder(t)) // creates the template
+	var kills sync.WaitGroup
+	limit := make(chan struct{}, 6)
+	for index := range 30 {
+		temporary, marks, own := temporaryFolder(t), t.TempDir(), "HOME="+home
+		if index%3 == 0 {
+			own = "HOME=" + t.TempDir() // kills Postgres's first set-up
+		}
+		kills.Go(func() {
+			limit <- struct{}{}
+			defer func() { <-limit }()
+			gobag := treeCommand(temporary, marks)
+			gobag.Env = append(gobag.Env, own)
+			if err := gobag.Start(); err != nil {
+				t.Error(err)
+				return
+			}
+			// The first half lands in the start, the other half once the whole command runs.
+			if time.Sleep(time.Duration(index) * 4 * time.Millisecond); index >= 15 {
+				within(time.Minute, func() bool { return len(entries(marks, "ready-")) == 2 })
+			}
+			gobag.Process.Signal([]syscall.Signal{syscall.SIGKILL, syscall.SIGQUIT}[index%2])
+			gobag.Wait()
+			expectNoLeftovers(t, temporary)
+			for _, ready := range entries(marks, "ready-") {
+				pid, _ := strconv.Atoi(strings.TrimPrefix(filepath.Base(ready), "ready-"))
+				if one := processOf(pid); slices.Contains(processes(), one) {
+					t.Errorf("kill %d: process %d of the command still runs", index, pid)
+				}
+			}
+			runQuietly(t, temporary, own)
+		})
+	}
+	kills.Wait()
+}
+
+// The test takes Gobag's place, so that the watcher can get a shorter grace.
+func TestWatcherKillsACommandThatIgnoresTheStop(t *testing.T) {
+	reader, writer, _ := os.Pipe()
+	mark := filepath.Join(t.TempDir(), "mark")
+	folder := filepath.Join(temporaryFolder(t), runFolderPrefix+"test")
+	watcher := exec.Command(bundled, internalArgument, watcherRole, folder, "200ms")
+	watcher.ExtraFiles = []*os.File{reader}
+	self, _ := os.Executable()
+	command := exec.Command(bundled, internalArgument, starterRole, self, "-test.run=^$")
+	command.Env = append(os.Environ(), "GOBAG_HELPER=stubborn", "GOBAG_HELPER_MARK="+mark)
+	command.ExtraFiles = []*os.File{writer}
+	for _, one := range []*exec.Cmd{watcher, command} {
+		if err := one.Start(); err != nil {
+			t.Fatal(err)
+		}
+		stopAtEnd(t, one)
+	}
+	if !within(time.Minute, func() bool { _, err := os.Stat(mark); return err == nil }) {
+		t.Fatal("the command did not start")
+	}
+	reader.Close()
+	writer.Close()
+	command.Wait()
+	if status := command.ProcessState.Sys().(syscall.WaitStatus); status.Signal() != syscall.SIGKILL {
+		t.Errorf("the command ended with %v, want a kill", command.ProcessState)
+	}
+	watcher.Wait()
+
+	// A person who types the internal word gets an answer instead of a watcher.
+	if output, err := exec.Command(bundled, internalArgument, watcherRole, folder, "1s").CombinedOutput(); err == nil || !strings.Contains(string(output), "gobag --help") {
+		t.Errorf("typed by a person, internal answered %v: %s", err, output)
+	}
+}
+
+func TestNextStartCleansUpWhenTheWatcherWasKilledToo(t *testing.T) {
 	temporary := temporaryFolder(t)
-	command, pids := startWaiting(t, temporary)
+	command, _, _ := startWaiting(t, temporary)
+	folder := entries(temporary, runFolderPrefix)[0]
+	for _, one := range naming(temporary) {
+		if one.name == "gobag" && one.pid != command.Process.Pid {
+			syscall.Kill(one.pid, syscall.SIGKILL)
+		}
+	}
 	command.Process.Kill()
 	command.Wait()
-	folders, _ := filepath.Glob(filepath.Join(temporary, runFolderPrefix+"*"))
-	if len(folders) != 1 || !strings.Contains(commandLine(pids[0]), folders[0]) {
-		t.Fatalf("after a hard kill, want the run folder and its Postgres left over; found %v", folders)
+	if _, err := os.Stat(folder); err != nil {
+		t.Fatalf("without its watcher, a killed Gobag should leave its folder: %v", err)
 	}
-
-	// A leftover folder that records the id of a process which is not that run's server: the
-	// system gave the id to another program after the server ended.
-	foreign := exec.Command("sleep", "60")
+	// The command line of another program may name a file in the folder too.
+	log := filepath.Join(temporary, "kept.log")
+	os.WriteFile(log, nil, 0o600)
+	os.Link(log, filepath.Join(folder, "kept.log"))
+	foreign := exec.Command("tail", "-f", filepath.Join(folder, "kept.log"))
 	if err := foreign.Start(); err != nil {
 		t.Fatal(err)
 	}
 	foreignEnded := make(chan struct{})
 	go func() { foreign.Wait(); close(foreignEnded) }()
-	defer foreign.Process.Kill()
-	stale := filepath.Join(temporary, runFolderPrefix+"stale")
-	os.Mkdir(stale, 0o700)
-	os.WriteFile(filepath.Join(stale, lockName), nil, 0o600)
-	for _, name := range []string{"Postgres", "Valkey"} {
-		os.WriteFile(pidPath(stale, name), []byte(strconv.Itoa(foreign.Process.Pid)), 0o600)
-	}
 
 	// Other programs' files and folders whose names only look like a run folder.
 	file := filepath.Join(temporary, runFolderPrefix+"output.log")
@@ -217,14 +309,16 @@ func TestNextStartCleansUpAfterHardKill(t *testing.T) {
 			t.Errorf("the next run deleted %s, which is not Gobag's", path)
 		}
 	}
-	os.Remove(file)
-	os.RemoveAll(shared)
-	expectNoLeftovers(t, temporary, pids)
 	select {
 	case <-foreignEnded:
 		t.Error("the next run stopped a process that was not a Gobag server")
 	default:
 	}
+	foreign.Process.Kill()
+	<-foreignEnded
+	os.Remove(file)
+	os.RemoveAll(shared)
+	expectNoLeftovers(t, temporary)
 }
 
 func TestUp(t *testing.T) {
@@ -265,7 +359,333 @@ func TestUp(t *testing.T) {
 		if code := command.ProcessState.ExitCode(); code != want {
 			t.Errorf("after %v, up ended with exit code %d, want %d", signal, code, want)
 		}
-		expectNoLeftovers(t, temporary, nil)
+		expectNoLeftovers(t, temporary)
+	}
+}
+
+// treeCommand runs a shell with a child that has a child in another session, without a terminal.
+func treeCommand(temporary, marks string) *exec.Cmd {
+	self, _ := os.Executable()
+	command := gobag(temporary, []string{"GOBAG_HELPER=signals", "GOBAG_HELPER_MARK=" + marks, "SELF=" + self},
+		"run", "--", "sh", "-c", `"$SELF" -test.run='^$'; true`)
+	command.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
+	return command
+}
+
+func expectOneSignalEach(t *testing.T, marks string, signal syscall.Signal) {
+	t.Helper()
+	within(5*time.Second, func() bool { return len(entries(marks, "got-")) == 2 })
+	time.Sleep(200 * time.Millisecond)
+	for _, ready := range entries(marks, "ready-") {
+		got, _ := os.ReadFile(strings.Replace(ready, "ready-", "got-", 1))
+		if string(got) != signal.String()+" " {
+			t.Errorf("a process of the command got %q, want one %v", got, signal)
+		}
+	}
+}
+
+func TestStopSignalReachesTheWholeCommand(t *testing.T) {
+	for _, signal := range []syscall.Signal{syscall.SIGTERM, syscall.SIGINT, syscall.SIGHUP} {
+		temporary, marks := temporaryFolder(t), t.TempDir()
+		command := treeCommand(temporary, marks)
+		if err := command.Start(); err != nil {
+			t.Fatal(err)
+		}
+		stopAtEnd(t, command)
+		if !within(time.Minute, func() bool { return len(entries(marks, "ready-")) == 2 }) {
+			t.Fatal("the command did not start")
+		}
+		command.Process.Signal(signal)
+		command.Wait()
+		expectOneSignalEach(t, marks, signal)
+		expectNoLeftovers(t, temporary)
+	}
+}
+
+// A person works in a shell in a terminal: the command reads what they type, Ctrl-Z and fg work,
+// and one Ctrl-C arrives once.
+func TestTerminal(t *testing.T) {
+	temporary, marks := temporaryFolder(t), t.TempDir()
+	self, _ := os.Executable()
+	shell := exec.Command("bash", "--norc", "--noprofile", "-i")
+	shell.Env = gobag(temporary, []string{"GOBAG=" + bundled, "SELF=" + self, "GOBAG_HELPER_MARK=" + marks, "TERM=dumb"}).Env
+	screen, terminal := openTerminal(t)
+	shell.Stdin, shell.Stdout, shell.Stderr = terminal, terminal, terminal
+	shell.SysProcAttr = &syscall.SysProcAttr{Setsid: true, Setctty: true}
+	if err := shell.Start(); err != nil {
+		t.Fatal(err)
+	}
+	stopAtEnd(t, shell)
+	terminal.Close()
+
+	var mutex sync.Mutex
+	shown, seen := "", 0
+	go func() {
+		block := make([]byte, 4096)
+		for count, err := screen.Read(block); err == nil; count, err = screen.Read(block) {
+			mutex.Lock()
+			shown += string(block[:count])
+			mutex.Unlock()
+		}
+	}()
+	expect := func(text string) {
+		t.Helper()
+		found := within(20*time.Second, func() bool {
+			mutex.Lock()
+			defer mutex.Unlock()
+			at := strings.Index(shown[seen:], text)
+			seen += max(0, at)
+			return at >= 0
+		})
+		if !found {
+			t.Fatalf("the terminal does not show %q:\n%s", text, shown)
+		}
+	}
+	for _, step := range []struct{ typed, shown string }{
+		{`GOBAG_HELPER=terminal "$GOBAG" run -- "$SELF" -test.run='^$'` + "\n", "listening"},
+		{"hello\n", "heard hello"},
+		{"\x1a", "Stopped"},
+		{"fg\n", "run"},
+		{"again\n", "heard again"},
+		{"\x03", "interrupts: 1"},
+		{"echo code $?\n", "code 3"},
+	} {
+		screen.WriteString(step.typed)
+		expect(step.shown)
+	}
+
+	// In a terminal, a signal from elsewhere has to reach the whole command too.
+	screen.WriteString(`GOBAG_HELPER=signals "$GOBAG" run -- sh -c '"$SELF" -test.run="^$"; true'` + "\n")
+	if !within(20*time.Second, func() bool { return len(entries(marks, "ready-")) == 2 }) {
+		t.Fatal("the second command did not start")
+	}
+	for _, one := range naming(temporary) {
+		if one.name == "gobag" {
+			syscall.Kill(one.parent, syscall.SIGTERM)
+		}
+	}
+	expectOneSignalEach(t, marks, syscall.SIGTERM)
+	screen.WriteString("echo code $?\n")
+	expect("code 143")
+	screen.WriteString("exit\n")
+	expectNoLeftovers(t, temporary)
+}
+
+// openTerminal opens a pseudo-terminal: what a terminal window holds, and what a shell in it gets.
+func openTerminal(t *testing.T) (*os.File, *os.File) {
+	screen, err := os.OpenFile("/dev/ptmx", os.O_RDWR|syscall.O_NOCTTY, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { screen.Close() })
+	control := func(request uintptr, argument unsafe.Pointer) {
+		if _, _, failure := syscall.Syscall(syscall.SYS_IOCTL, screen.Fd(), request, uintptr(argument)); failure != 0 {
+			t.Fatal(failure)
+		}
+	}
+	name := make([]byte, 128)
+	if runtime.GOOS == "darwin" {
+		control(0x20007454, nil)                      // TIOCPTYGRANT
+		control(0x20007452, nil)                      // TIOCPTYUNLK
+		control(0x40807453, unsafe.Pointer(&name[0])) // TIOCPTYGNAME
+	} else {
+		var number, locked int32
+		control(0x40045431, unsafe.Pointer(&locked)) // TIOCSPTLCK
+		control(0x80045430, unsafe.Pointer(&number)) // TIOCGPTN
+		name = []byte(fmt.Sprintf("/dev/pts/%d", number))
+	}
+	terminal, err := os.OpenFile(string(bytes.TrimRight(name, "\x00")), os.O_RDWR|syscall.O_NOCTTY, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return screen, terminal
+}
+
+func TestServerThatDiesIsReported(t *testing.T) {
+	// up stops everything and fails.
+	temporary := temporaryFolder(t)
+	command := gobag(temporary, nil, "up")
+	errors := &bytes.Buffer{}
+	command.Stderr = errors
+	stdout, _ := command.StdoutPipe()
+	if err := command.Start(); err != nil {
+		t.Fatal(err)
+	}
+	stopAtEnd(t, command)
+	for lines := bufio.NewScanner(stdout); lines.Scan() && !strings.Contains(lines.Text(), "Press Ctrl-C"); {
+	}
+	kill := func(name string) {
+		for _, one := range serversOf(entries(temporary, runFolderPrefix)[0]) {
+			if one.name == name {
+				syscall.Kill(one.pid, syscall.SIGKILL)
+			}
+		}
+	}
+	kill("valkey-server")
+	command.Wait()
+	if code := command.ProcessState.ExitCode(); code != 1 || !strings.Contains(errors.String(), "Valkey stopped during the run (signal: killed)") ||
+		!strings.Contains(errors.String(), "Ready to accept connections") {
+		t.Errorf("up ended with exit code %d and said:\n%s", code, errors)
+	}
+	expectNoLeftovers(t, temporary)
+
+	// run keeps the command's exit code.
+	command, servers, mark := startWaiting(t, temporary)
+	syscall.Kill(servers[0].pid, syscall.SIGKILL)
+	reported := within(5*time.Second, func() bool {
+		said, _ := os.ReadFile(mark + ".errors")
+		return strings.Contains(string(said), "Postgres stopped during the run (signal: killed)")
+	})
+	os.Remove(mark)
+	command.Wait()
+	if code := command.ProcessState.ExitCode(); code != 7 || !reported {
+		t.Errorf("run ended with exit code %d, want 7, and reported the end of Postgres: %v", code, reported)
+	}
+	expectNoLeftovers(t, temporary)
+
+	// demo fails, although the server may have passed its check. Gobag is held still meanwhile, so
+	// that the demo cannot end first.
+	command = gobag(temporary, nil, "demo")
+	stdout, _ = command.StdoutPipe()
+	if err := command.Start(); err != nil {
+		t.Fatal(err)
+	}
+	stopAtEnd(t, command)
+	output := bufio.NewReader(stdout)
+	output.ReadString('\n')
+	command.Process.Signal(syscall.SIGSTOP)
+	kill("valkey-server")
+	command.Process.Signal(syscall.SIGCONT)
+	table, _ := io.ReadAll(output)
+	command.Wait()
+	if code := command.ProcessState.ExitCode(); code != 1 || !strings.Contains(string(table), "failed: Valkey stopped") {
+		t.Errorf("demo ended with exit code %d and said:\n%s", code, table)
+	}
+	expectNoLeftovers(t, temporary)
+}
+
+// runQuietly runs a command that does nothing and returns what Gobag said.
+func runQuietly(t *testing.T, temporary string, environment ...string) string {
+	t.Helper()
+	output, err := gobag(temporary, environment, "run", "--", "true").CombinedOutput()
+	if err != nil {
+		t.Fatalf("%v\n%s", err, output)
+	}
+	expectNoLeftovers(t, temporary)
+	return string(output)
+}
+
+func TestDamagedTemplateIsReplaced(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	t.Setenv("XDG_CACHE_HOME", "")
+	temporary, own := temporaryFolder(t), "HOME="+os.Getenv("HOME")
+	if said := runQuietly(t, temporary, own); !strings.Contains(said, "This happens once") {
+		t.Errorf("the first run said %q", said)
+	}
+	cache, _ := os.UserCacheDir()
+	template := entries(filepath.Join(cache, "gobag"), templatePrefix)[0]
+	data := filepath.Join(template, templateData)
+	for name, damage := range map[string]func() error{
+		"a file is gone":          func() error { return os.Remove(filepath.Join(data, "global", "pg_control")) },
+		"an empty folder is gone": func() error { return os.Remove(filepath.Join(data, "pg_notify")) },
+		"a file is cut off":       func() error { return os.Truncate(filepath.Join(data, "base", "1", "1259"), 8192) },
+		"a byte changed":          func() error { return overwrite(filepath.Join(data, "base", "5", "1259"), 5000) },
+		"the checksum is gone":    func() error { return os.Remove(filepath.Join(template, checksumName)) },
+		"only the folder is left": func() error { return os.RemoveAll(data) },
+	} {
+		if err := damage(); err != nil {
+			t.Fatal(err)
+		}
+		if said := runQuietly(t, temporary, own); strings.Count(said, "\n") != 1 || !strings.Contains(said, "damaged") {
+			t.Errorf("when %s, Gobag said %q", name, said)
+		}
+		if said := runQuietly(t, temporary, own); said != "" {
+			t.Errorf("after %s was repaired, Gobag said %q", name, said)
+		}
+	}
+}
+
+// Some machines come with a cache that was filled beforehand and cannot be written.
+func TestReadOnlyTemplateIsUsed(t *testing.T) {
+	own, temporary := t.TempDir(), temporaryFolder(t)
+	runQuietly(t, temporary, "HOME="+own)
+	exec.Command("chmod", "-R", "a-w", own).Run()
+	defer exec.Command("chmod", "-R", "u+w", own).Run()
+	if said := runQuietly(t, temporary, "HOME="+own); said != "" {
+		t.Errorf("with a read-only template, Gobag said %q", said)
+	}
+}
+
+func overwrite(path string, at int64) error {
+	file, err := os.OpenFile(path, os.O_WRONLY, 0)
+	if err != nil {
+		return err
+	}
+	defer file.Close()
+	_, err = file.WriteAt([]byte("changed"), at)
+	return err
+}
+
+// initdb writes the time zone into its result, so each one has its own template. Templates of
+// other keys go when newer ones take their place.
+func TestTemplateFollowsTheTimeZone(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	t.Setenv("XDG_CACHE_HOME", "")
+	cache, _ := os.UserCacheDir()
+	cache = filepath.Join(cache, "gobag")
+	for index := range keptTemplates + 2 {
+		old := filepath.Join(cache, templatePrefix+strconv.Itoa(index))
+		os.MkdirAll(old, 0o700)
+		os.Chtimes(old, time.Unix(1, 0), time.Unix(1, 0))
+	}
+	for _, zone := range []string{"Asia/Tokyo", "America/New_York", "Asia/Tokyo"} {
+		output, err := helperCommand(temporaryFolder(t), "query", "HOME="+os.Getenv("HOME"), "TZ="+zone, "GOBAG_HELPER_SQL=show timezone").CombinedOutput()
+		if err != nil || !strings.Contains(string(output), "[["+zone+"]]") {
+			t.Errorf("in %s Postgres answered %s", zone, output)
+		}
+	}
+	if kept := entries(cache, templatePrefix); len(kept) != keptTemplates {
+		t.Errorf("%d templates are kept, want %d", len(kept), keptTemplates)
+	}
+}
+
+func TestWithoutACacheFolder(t *testing.T) {
+	locked := t.TempDir()
+	os.Chmod(locked, 0o500)
+	for _, own := range []string{"", locked} {
+		temporary := temporaryFolder(t)
+		if said := runQuietly(t, temporary, "HOME="+own); !strings.Contains(said, "This happens once") {
+			t.Errorf("with the home folder %q, the first run said %q", own, said)
+		}
+		if said := runQuietly(t, temporary, "HOME="+own); said != "" {
+			t.Errorf("with the home folder %q, the second run said %q", own, said)
+		}
+		// Another user can create a folder with this name first. Then no template is taken from it.
+		os.Chmod(cacheFolders(temporary)[len(cacheFolders(temporary))-1], 0o755)
+		if said := runQuietly(t, temporary, "HOME="+own); !strings.Contains(said, "could not keep") {
+			t.Errorf("with a cache folder that is not private, Gobag said %q", said)
+		}
+	}
+}
+
+func TestManyFirstRunsAtOnce(t *testing.T) {
+	own, results := "HOME="+t.TempDir(), make(chan string, 6)
+	for range cap(results) {
+		temporary := temporaryFolder(t)
+		go func() {
+			output, err := gobag(temporary, []string{own}, "run", "--", "true").CombinedOutput()
+			if err != nil {
+				t.Errorf("%v\n%s", err, output)
+			}
+			results <- string(output)
+		}()
+	}
+	said := ""
+	for range cap(results) {
+		said += <-results
+	}
+	if strings.Count(said, "\n") != 1 || !strings.Contains(said, "This happens once") {
+		t.Errorf("want one run to set up Postgres and the others to use it, but they said:\n%s", said)
 	}
 }
 
@@ -286,7 +706,7 @@ func TestCopyFolderKeepsEveryByte(t *testing.T) {
 		os.WriteFile(filepath.Join(source, name), content, 0o600)
 	}
 	os.MkdirAll(filepath.Join(source, "no-files"), 0o700)
-	if err := copyFolder(source, target, ""); err != nil {
+	if _, err := copyFolder(source, target); err != nil {
 		t.Fatal(err)
 	}
 	for name, content := range files {
@@ -320,46 +740,45 @@ func TestExampleProject(t *testing.T) {
 }
 
 // startWaiting starts gobag run with a command that waits, and returns once the command runs,
-// with the process ids of Postgres and Valkey.
-func startWaiting(t *testing.T, temporary string) (*exec.Cmd, []int) {
-	mark := filepath.Join(t.TempDir(), "mark")
-	command := helperCommand(temporary, "wait", "GOBAG_HELPER_MARK="+mark)
+// with the run's Postgres and Valkey.
+// The command ends with exit code 7 when the mark is deleted. Its errors are in the file beside it.
+func startWaiting(t *testing.T, temporary string) (command *exec.Cmd, servers []process, mark string) {
+	mark = filepath.Join(t.TempDir(), "mark")
+	command = helperCommand(temporary, "wait", "GOBAG_HELPER_MARK="+mark)
+	errors, _ := os.Create(mark + ".errors")
+	defer errors.Close()
+	command.Stderr = errors
 	if err := command.Start(); err != nil {
 		t.Fatal(err)
 	}
 	stopAtEnd(t, command)
-	for deadline := time.Now().Add(time.Minute); readPid(mark) == 0; time.Sleep(10 * time.Millisecond) {
-		if time.Now().After(deadline) {
-			t.Fatal("the command did not start within a minute")
-		}
+	if !within(time.Minute, func() bool { _, err := os.Stat(mark); return err == nil }) {
+		t.Fatal("the command did not start within a minute")
 	}
-	folders, _ := filepath.Glob(filepath.Join(temporary, runFolderPrefix+"*"))
+	folders := entries(temporary, runFolderPrefix)
 	if len(folders) != 1 {
 		t.Fatalf("found %d run folders, want 1", len(folders))
 	}
-	// After a hard kill of Gobag, nothing else stops the waiting command.
-	waiting := readPid(mark)
-	t.Cleanup(func() {
-		if strings.Contains(commandLine(waiting), "-test.run=^$") {
-			syscall.Kill(waiting, syscall.SIGKILL)
-		}
-	})
-	return command, []int{readPid(pidPath(folders[0], "Postgres")), readPid(pidPath(folders[0], "Valkey"))}
+	servers = serversOf(folders[0])
+	slices.SortFunc(servers, func(one, other process) int { return strings.Compare(one.name, other.name) })
+	if len(servers) != 2 {
+		t.Fatalf("found the servers %v, want Postgres and Valkey", servers)
+	}
+	return command, servers, mark
 }
 
-func expectNoLeftovers(t *testing.T, temporary string, pids []int) {
+// expectNoLeftovers allows the few seconds that the clean-up after a hard kill takes.
+func expectNoLeftovers(t *testing.T, temporary string) {
 	t.Helper()
-	for _, pattern := range []string{runFolderPrefix + "*", newFolderPattern} {
-		if folders, _ := filepath.Glob(filepath.Join(temporary, pattern)); len(folders) > 0 {
-			t.Errorf("folders left: %v", folders)
+	left := func() []string {
+		found := append(entries(temporary, runFolderPrefix), entries(temporary, newFolderPrefix)...)
+		for _, one := range naming(temporary) {
+			found = append(found, fmt.Sprint(one.pid, " ", arguments(one.pid)))
 		}
+		return found
 	}
-	for _, pid := range pids {
-		if pid == 0 {
-			t.Error("a server's process id was not recorded")
-		} else if line := commandLine(pid); strings.Contains(line, temporary) {
-			t.Errorf("process %d is still running: %s", pid, line)
-		}
+	if !within(5*time.Second, func() bool { return len(left()) == 0 }) {
+		t.Errorf("still there: %v", left())
 	}
 }
 
@@ -389,6 +808,16 @@ func checkServices(ports []int) error {
 
 // helper runs inside gobag run, as the command.
 func helper(mode string) int {
+	switch mode {
+	case "signals":
+		return recordSignals(os.Getenv("GOBAG_HELPER_MARK"))
+	case "terminal":
+		return useTerminal()
+	case "stubborn":
+		signal.Ignore(syscall.SIGTERM)
+		os.WriteFile(os.Getenv("GOBAG_HELPER_MARK"), nil, 0o600)
+		time.Sleep(time.Minute)
+	}
 	formats := map[string]string{
 		"DATABASE_URL":        `^postgres://postgres@127\.0\.0\.1:(\d+)/postgres\?sslmode=disable$`,
 		"REDIS_URL":           `^redis://127\.0\.0\.1:(\d+)$`,
@@ -418,8 +847,13 @@ func helper(mode string) int {
 		code, _ := strconv.Atoi(os.Getenv("GOBAG_HELPER_EXIT"))
 		return code
 	case "wait":
-		os.WriteFile(os.Getenv("GOBAG_HELPER_MARK"), []byte(strconv.Itoa(os.Getpid())), 0o600)
-		time.Sleep(5 * time.Minute)
+		os.WriteFile(os.Getenv("GOBAG_HELPER_MARK"), nil, 0o600)
+		within(time.Minute, func() bool { _, err := os.Stat(os.Getenv("GOBAG_HELPER_MARK")); return err != nil })
+		return 7
+	case "query":
+		rows, err := postgres(ports[0], os.Getenv("GOBAG_HELPER_SQL"))
+		fmt.Println(rows, err)
+		return 0
 	case "together":
 		if err := checkServices(ports); err != nil {
 			fmt.Println(err)
@@ -437,6 +871,56 @@ func helper(mode string) int {
 		return postgresChecks(ports[0])
 	}
 	return 1
+}
+
+// recordSignals notes every signal it gets, and starts one more process that does the same in a
+// session of its own, as browsers under test often run.
+func recordSignals(marks string) int {
+	received := make(chan os.Signal, 8)
+	signal.Notify(received, syscall.SIGINT, syscall.SIGTERM, syscall.SIGHUP)
+	if os.Getenv("GOBAG_HELPER_CHILD") == "" {
+		self, _ := os.Executable()
+		child := exec.Command(self, "-test.run=^$")
+		child.Env, child.SysProcAttr = append(os.Environ(), "GOBAG_HELPER_CHILD=1"), &syscall.SysProcAttr{Setsid: true}
+		child.Start()
+	}
+	pid := strconv.Itoa(os.Getpid())
+	os.WriteFile(filepath.Join(marks, "ready-"+pid), nil, 0o600)
+	got, end := "", time.After(time.Minute)
+	for {
+		select {
+		case one := <-received:
+			got += one.String() + " "
+			os.WriteFile(filepath.Join(marks, "got-"+pid), []byte(got), 0o600)
+			// Long enough to see a second one.
+			end = time.After(300 * time.Millisecond)
+		case <-end:
+			return 0
+		}
+	}
+}
+
+// useTerminal repeats the lines it reads, and ends a moment after a Ctrl-C with their number.
+func useTerminal() int {
+	interrupts, count := make(chan os.Signal, 8), 0
+	signal.Notify(interrupts, syscall.SIGINT)
+	go func() {
+		for lines := bufio.NewScanner(os.Stdin); lines.Scan(); {
+			fmt.Println("heard", lines.Text())
+		}
+	}()
+	fmt.Println("listening")
+	end := time.After(time.Minute)
+	for {
+		select {
+		case <-interrupts:
+			count++
+			end = time.After(300 * time.Millisecond)
+		case <-end:
+			fmt.Println("interrupts:", count)
+			return 3
+		}
+	}
 }
 
 // postgresChecks proves that the trimmed Postgres keeps what test suites use.
