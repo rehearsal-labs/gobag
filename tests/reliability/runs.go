@@ -74,8 +74,13 @@ func (h *harness) launch(p *place, arguments ...string) *running {
 func (r *running) endsWithin(limit time.Duration) bool {
 	select {
 	case <-r.over:
-		return true
 	case <-time.After(limit):
+	}
+	// When both are true at once, the first select picks one of them by chance.
+	select {
+	case <-r.over:
+		return true
+	default:
 		return false
 	}
 }

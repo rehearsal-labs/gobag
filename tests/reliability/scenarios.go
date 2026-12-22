@@ -123,7 +123,7 @@ func (h *harness) kills(count int) {
 	names := []string{"SIGKILL", "SIGTERM", "SIGINT", "SIGHUP"}
 	h.each(count, func(index int) {
 		phase := []string{"start", "command", "stop"}[index/4%3]
-		h.kill("kills: "+names[index%4]+" during "+phase, signals[index%4], phase)
+		h.kill("kills: "+names[index%4]+" during ", signals[index%4], phase)
 	})
 }
 
@@ -140,12 +140,18 @@ func (h *harness) kill(scenario string, signal syscall.Signal, phase string) {
 		}
 		r = h.run(p, command...)
 		if phase != "start" && !r.ready() {
-			h.record(scenario, "C6", "the command did not start", r)
+			h.record(scenario+phase, "C6", "the command did not start", r)
 			r.command.Process.Kill()
 			return
 		}
 		time.Sleep(random(moment))
 	}
+	// A start can be quicker than usual, and then the kill met the running command.
+	time.Sleep(200 * time.Millisecond)
+	if phase == "start" && strings.Contains(read(r.output), "ready") {
+		phase = "command"
+	}
+	scenario += phase
 	ended := h.passes(scenario, "C6", r, stopLimit, anyCode, "")
 	clean := h.clean(scenario, r)
 	if phase == "command" && signal == syscall.SIGKILL {
