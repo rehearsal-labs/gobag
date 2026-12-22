@@ -1,5 +1,6 @@
 # Runs three projects' S3 tests against Gobag's stand-in and then against MinIO, a full S3 server, so
-# a failure that both share is not counted against Gobag. Run it inside gobag run.
+# a failure that both share is not counted against Gobag. Run it inside gobag run. SIDES and SUITES
+# limit what is run.
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 work=$PWD
@@ -19,11 +20,13 @@ until curl -sf http://127.0.0.1:9100/minio/health/live; do sleep 0.5; done
 scope='not fails_on_aws and not bucket_logging and not bucket_logging_cleanup and not lifecycle_expiration and not lifecycle_transition and not cloud_transition and not cloud_restore and not iam_user and not iam_account and not s3website'
 for side in "gobag ${AWS_ENDPOINT_URL_S3#http://}" 'minio 127.0.0.1:9100'; do
   export SIDE=${side% *} SERVER_ENDPOINT=${side#* }
+  [[ " ${SIDES:-gobag minio} " == *" $SIDE "* ]] || continue
   # One user for every role, since the stand-in checks no credentials.
   sed -e "s/^host = .*/host = ${SERVER_ENDPOINT%:*}/" -e "s/^port = .*/port = ${SERVER_ENDPOINT#*:}/" \
     -e "s/^access_key = .*/access_key = $ACCESS_KEY/" -e "s/^secret_key = .*/secret_key = $SECRET_KEY/" s3-tests/s3tests.conf.SAMPLE > "$SIDE.conf"
   (cd s3-tests && S3TEST_CONF="$work/$SIDE.conf" PYTHONPATH="$here" timeout 480 ../venv/bin/python -m pytest -p s3_areas -q -n 4 --timeout 40 \
     -m "$scope" s3tests/functional/test_s3.py s3tests/functional/test_headers.py > "$OUT/s3-tests-$SIDE.log" 2>&1) || tail -1 "$OUT/s3-tests-$SIDE.log"
+  [ "${SUITES:-all}" = all ] || continue
   bash "$here/minio-js.sh"
   bash "$here/minio-go.sh" minio-go > "$OUT/minio-go-$SIDE.build.log" 2>&1 || tail -5 "$OUT/minio-go-$SIDE.build.log"
 done

@@ -22,6 +22,20 @@ def area(item):
     return next((name for name, pattern in NAMES if re.search(pattern, item.name)), 'objects and headers')
 
 
+def pytest_configure():
+    # A locked object that one test leaves behind must not stop the tests after it from starting.
+    import s3tests.functional as functional
+    clean = functional.nuke_prefixed_buckets
+
+    def clean_what_can_be_cleaned(*args, **options):
+        try:
+            clean(*args, **options)
+        except Exception as error:
+            print(f'cleanup: {error}')
+
+    functional.nuke_prefixed_buckets = clean_what_can_be_cleaned
+
+
 def pytest_runtest_makereport(item, call):
     done = call.when == 'call' or (call.when == 'setup' and call.excinfo)
     if not done:
