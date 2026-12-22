@@ -1,3 +1,3 @@
 [
-  {"name": "s3-tests-on-minio", "runner": "ubuntu-24.04", "minutes": 13, "go": true, "run": "SIDES=minio SUITES=s3-tests gobag run -- bash $TRIAL/stand-ins/s3.sh"}
+  {"name": "collation-x64", "runner": "ubuntu-24.04", "minutes": 4, "limit": 6, "run": "bash $TRIAL/collation/collation.sh 2>&1 | tee $OUT/collation.md"}
 ]
