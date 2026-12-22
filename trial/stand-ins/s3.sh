@@ -9,7 +9,7 @@ bash "$here/../fetch.sh" minio/minio-go 6904dd698df591573b5d2e2817ac445fe188b9d9
 (cd minio-js && npm install --ignore-scripts --no-audit --no-fund > /dev/null 2>&1) &
 (python3 -m venv venv && venv/bin/pip -q install -r s3-tests/requirements.txt pytest-xdist pytest-timeout) &
 # MinIO publishes no images any more, so its last public source is built.
-GOBIN=$work go install github.com/minio/minio@v0.0.0-20260212201848-7aac2a2c5b7c > minio-build.log 2>&1 || { tail -5 minio-build.log; exit 1; }
+GOTOOLCHAIN=go1.24.8 GOBIN=$work go install github.com/minio/minio@v0.0.0-20260212201848-7aac2a2c5b7c > minio-build.log 2>&1 || { tail -5 minio-build.log; exit 1; }
 wait
 export ACCESS_KEY=trialaccess SECRET_KEY=trialsecretkey
 MINIO_ROOT_USER=$ACCESS_KEY MINIO_ROOT_PASSWORD=$SECRET_KEY MINIO_KMS_SECRET_KEY=trial-key:$(head -c 32 /dev/zero | base64) \

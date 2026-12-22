@@ -9,7 +9,7 @@ names=$(awk '/^func main\(\)/ { inside = 1 } inside && /if tls/ { skip = 1 } ski
 # The project's main sets up its log and then runs everything; here it runs the test it is given.
 sed -i.bak 's|^\t// execute tests$|\trunOne(os.Args[1])\n\treturn|' functional_tests.go
 {
-  printf 'package main\n\nfunc runOne(name string) {\n\tswitch name {\n'
+  printf '//go:build mint\n\npackage main\n\nfunc runOne(name string) {\n\tswitch name {\n'
   for name in $names; do printf '\tcase "%s":\n\t\t%s()\n' "$name" "$name"; done
   printf '\t}\n}\n'
 } > one_test.main.go
