@@ -3,9 +3,11 @@ package main
 import (
 	"bufio"
 	"bytes"
+	"crypto/md5"
 	"fmt"
 	"io"
 	"net"
+	"net/http"
 	"os"
 	"os/exec"
 	"os/signal"
@@ -751,6 +753,92 @@ func TestExampleProject(t *testing.T) {
 	}
 }
 
+func TestS3RefusesWhatTheStandInLacks(t *testing.T) {
+	if output, err := helperCommand(temporaryFolder(t), "s3").CombinedOutput(); err != nil {
+		t.Fatalf("%v\n%s", err, output)
+	}
+}
+
+func TestStandInsPrintNothing(t *testing.T) {
+	runQuietly(t, temporaryFolder(t)) // creates the template, which Gobag tells the person about
+	if output, err := helperCommand(temporaryFolder(t), "hang-ups").CombinedOutput(); err != nil || len(output) > 0 {
+		t.Fatalf("%v, and the terminal shows:\n%s", err, output)
+	}
+}
+
+func TestServicesListenOnIPv6(t *testing.T) {
+	if listener, err := net.Listen("tcp", "[::1]:0"); err != nil {
+		t.Skip("this machine has no ::1")
+	} else {
+		listener.Close()
+	}
+	if output, err := helperCommand(temporaryFolder(t), "ipv6").CombinedOutput(); err != nil {
+		t.Fatalf("%v\n%s", err, output)
+	}
+
+	// up leaves a usual port alone that another program has only there.
+	listener, err := net.Listen("tcp", "[::1]:9092")
+	if err != nil || answers(9092) {
+		t.Skip("another program has port 9092")
+	}
+	defer listener.Close()
+	command := gobag(temporaryFolder(t), nil, "up")
+	stdout, _ := command.StdoutPipe()
+	if err := command.Start(); err != nil {
+		t.Fatal(err)
+	}
+	stopAtEnd(t, command)
+	lines := bufio.NewScanner(stdout)
+	for lines.Scan() && !strings.Contains(lines.Text(), "KAFKA_BROKERS=") {
+	}
+	if !addressPattern.MatchString(lines.Text()) || strings.HasSuffix(lines.Text(), ":9092") {
+		t.Errorf("another program has port 9092 on ::1, and up printed %q", lines.Text())
+	}
+}
+
+// Another program can take a port between Gobag finding it free and the server opening it. In this
+// bundle one server waits at its first start until the test has taken its port on one address.
+func TestServerThatLosesItsPortGetsAnother(t *testing.T) {
+	bundle := t.TempDir()
+	os.MkdirAll(filepath.Join(bundle, "postgres", "bin"), 0o700)
+	content, _ := os.ReadFile(bundled)
+	os.WriteFile(filepath.Join(bundle, "gobag"), content, 0o700)
+	for _, program := range []string{"postgres/bin/postgres", "postgres/bin/initdb", "valkey-server"} {
+		os.WriteFile(filepath.Join(bundle, program), []byte(`#!/bin/sh
+for one; do case $last in -p | --port) port=$one ;; esac; last=$one; done
+if [ "${0##*/}" = "$LOSER" ] && [ ! -e "$MARKS/port" ]; then
+  echo "$port" > "$MARKS/new" && mv "$MARKS/new" "$MARKS/port"
+  until [ -e "$MARKS/taken" ]; do sleep 0.01; done
+fi
+exec "`+filepath.Join(filepath.Dir(bundled), program)+`" "$@"
+`), 0o700)
+	}
+	for _, loopback := range loopbacks() {
+		for _, loser := range []string{"postgres", "valkey-server"} {
+			marks, mode := t.TempDir(), map[string]string{"127.0.0.1": "check", "::1": "ipv6"}[loopback]
+			command := helperCommand(temporaryFolder(t), mode, "AWS_REGION=eu-west-1", "LOSER="+loser, "MARKS="+marks)
+			command.Path = filepath.Join(bundle, "gobag")
+			output := &bytes.Buffer{}
+			command.Stdout, command.Stderr = output, output
+			if err := command.Start(); err != nil {
+				t.Fatal(err)
+			}
+			stopAtEnd(t, command)
+			within(time.Minute, func() bool { return len(entries(marks, "port")) == 1 })
+			port, _ := os.ReadFile(filepath.Join(marks, "port"))
+			listener, err := net.Listen("tcp", net.JoinHostPort(loopback, strings.TrimSpace(string(port))))
+			if err != nil {
+				t.Fatal(err)
+			}
+			os.WriteFile(filepath.Join(marks, "taken"), nil, 0o600)
+			if err := command.Wait(); err != nil {
+				t.Errorf("%s lost its port on %s: %v\n%s", loser, loopback, err, output)
+			}
+			listener.Close()
+		}
+	}
+}
+
 // startWaiting starts gobag run with a command that waits, and returns once the command runs,
 // with the run's Postgres and Valkey.
 // The command ends with exit code 7 when the mark is deleted. Its errors are in the file beside it.
@@ -881,6 +969,19 @@ func helper(mode string) int {
 		fmt.Println("the other run did not start within a minute")
 	case "postgres":
 		return postgresChecks(ports[0])
+	case "s3":
+		return s3Checks("http://" + address(ports[2]))
+	case "hang-ups":
+		return hangUp(ports[2], ports[3])
+	case "ipv6":
+		for index := range ports {
+			ports[index] = overIPv6(ports[index])
+		}
+		if err := checkServices(ports); err != nil {
+			fmt.Println(err)
+			return 1
+		}
+		return 0
 	}
 	return 1
 }
@@ -996,4 +1097,107 @@ func postgresChecks(port int) int {
 		failed++
 	}
 	return min(failed, 1)
+}
+
+// overIPv6 returns a port on 127.0.0.1 that leads to a port on ::1, for the clients that use only the first.
+func overIPv6(port int) int {
+	listener, _ := net.Listen("tcp", address(0))
+	go func() {
+		for {
+			client, _ := listener.Accept()
+			service, err := net.Dial("tcp", net.JoinHostPort("::1", strconv.Itoa(port)))
+			if err != nil {
+				client.Close()
+				continue
+			}
+			go func() { io.Copy(service, client); service.Close() }()
+			go func() { io.Copy(client, service); client.Close() }()
+		}
+	}()
+	return listener.Addr().(*net.TCPAddr).Port
+}
+
+// hangUp leaves during answers, which makes gofakes3 answer twice, and sends Kafka what it cannot read.
+func hangUp(s3, kafka int) int {
+	large := "http://" + address(s3) + "/demo/large"
+	request, _ := http.NewRequest(http.MethodPut, large, strings.NewReader(strings.Repeat("gobag", 2<<20)))
+	response, err := http.DefaultClient.Do(request)
+	for range 10 {
+		if err != nil {
+			fmt.Println(err)
+			return 1
+		}
+		response.Body.Close()
+		response, err = http.Get(large)
+	}
+	if connection, err := net.Dial("tcp", address(kafka)); err == nil {
+		io.WriteString(connection, "this is not a Kafka request")
+		connection.Close()
+	}
+	// The stand-ins notice a moment later.
+	time.Sleep(200 * time.Millisecond)
+	return 0
+}
+
+// s3Checks proves that a request for what the stand-in lacks changes nothing, and that the
+// parameters that AWS clients add to other requests do no harm.
+func s3Checks(endpoint string) int {
+	failed, answer := 0, ""
+	expect := func(code int, text, method, path, body string, header ...string) {
+		request, _ := http.NewRequest(method, endpoint+path, strings.NewReader(body))
+		if len(header) == 2 {
+			request.Header.Set(header[0], header[1])
+		}
+		response, err := http.DefaultClient.Do(request)
+		if err != nil {
+			panic(err)
+		}
+		defer response.Body.Close()
+		content, _ := io.ReadAll(response.Body)
+		answer = string(content)
+		if response.StatusCode != code || method != "HEAD" && !strings.Contains(answer, text) {
+			fmt.Printf("%s %s %q answered %d %s, want %d %s\n", method, path, header, response.StatusCode, answer, code, text)
+			failed = 1
+		}
+	}
+	refused := func(method, path string, header ...string) {
+		expect(501, "<Code>NotImplemented</Code>", method, path, "<Configuration/>", header...)
+	}
+	expect(200, "", "PUT", "/empty", "")
+	expect(200, "", "PUT", "/full/file", "original")
+	for name, answered := range subresources {
+		for _, method := range []string{"GET", "HEAD", "PUT", "POST", "DELETE"} {
+			if method != answered {
+				refused(method, "/empty?"+name)
+				refused(method, "/full/file?versionId=null&"+name+"=")
+			}
+		}
+	}
+	refused("DELETE", "/full/file?uploadId=")
+	refused("PUT", "/full/file?partNumber=1&uploadId=1", "X-Amz-Copy-Source", "/full/file")
+	refused("PUT", "/full/file", "X-Amz-Write-Offset-Bytes", "8")
+	refused("PUT", "/full/file", "If-None-Match", `"0123456789abcdef-2"`)
+	refused("DELETE", "/full/file", "If-Match", `"0123456789abcdef"`)
+	form := []string{"Content-Type", "multipart/form-data; boundary=end"}
+	fields := "--end\r\nContent-Disposition: form-data; name=\"key\"\r\n\r\n%s\r\n--end\r\n" +
+		"Content-Disposition: form-data; name=\"file\"; filename=\"a\"\r\n\r\nform\r\n--end--\r\n"
+	expect(501, "NotImplemented", "POST", "/full", fmt.Sprintf(fields, "${filename}"), form...)
+	expect(200, "<Name>empty</Name>", "GET", "/", "")
+	expect(200, "<KeyCount>1</KeyCount>", "GET", "/full?list-type=2&prefix=fi&max-keys=9&x-id=ListObjectsV2", "")
+
+	expect(200, "original", "GET", "/full/file?X-Amz-Signature=0&response-content-type=text/csv&partNumber=1&x-id=GetObject", "")
+	expect(200, "", "PUT", "/full/file?acl", "")
+	expect(200, "LocationConstraint", "GET", "/full?location", "")
+	expect(200, "", "PUT", "/full?versioning", "<VersioningConfiguration><Status>Enabled</Status></VersioningConfiguration>")
+	expect(200, "<UploadId>", "POST", "/full/file?uploads", "")
+	upload := "/full/file?uploadId=" + regexp.MustCompile("<UploadId>(.*)</UploadId>").FindStringSubmatch(answer)[1]
+	expect(200, "", "PUT", upload+"&partNumber=1&x-id=UploadPart", "in parts")
+	expect(200, "<ETag>", "POST", upload, fmt.Sprintf("<CompleteMultipartUpload><Part><PartNumber>1</PartNumber><ETag>%x</ETag></Part>"+
+		"</CompleteMultipartUpload>", md5.Sum([]byte("in parts"))))
+	expect(200, "in parts", "GET", "/full/file", "")
+	expect(200, "original", "GET", "/full/file?versionId=null", "")
+	expect(200, "", "POST", "/full", fmt.Sprintf(fields, "form"), form...)
+	expect(200, "<Key>form</Key>", "POST", "/full?delete", "<Delete><Object><Key>form</Key></Object></Delete>")
+	expect(204, "", "DELETE", "/empty", "")
+	return failed
 }
