@@ -28,12 +28,12 @@ npx gobag demo
 ```
 
 ```text
-Gobag 0.1.0 started the four services in 34 ms.
+Gobag 0.1.0 started the four services in 44 ms.
 
-Postgres   real engine           wrote and read a row          17.9 ms
-Valkey     real engine           wrote and read a key          0.2 ms
-S3         stand-in (gofakes3)   wrote and read an object      0.6 ms
-Kafka      stand-in (kfake)      sent and received a message   12.7 ms
+Postgres   real engine           wrote and read a row          18.4 ms
+Valkey     real engine           wrote and read a key          0.4 ms
+S3         stand-in (gofakes3)   wrote and read an object      0.4 ms
+Kafka      stand-in (kfake)      sent and received a message   13.5 ms
 
 Gobag stopped the services and deleted their temporary folder.
 ```
@@ -118,20 +118,53 @@ Gobag cannot run tests that require Redis itself or a Redis module. A test that 
 
 Gobag always starts all four services. The service versions and bundled Postgres extensions are fixed.
 
-**Use Gobag only for test data.** Postgres runs with durability off and listens only on `127.0.0.1`. Any local program can connect as any database user without a password.
+**Use Gobag only for test data.** Gobag runs Postgres with durability off. All four services listen only on `127.0.0.1` and, where available, `::1`. You can use `localhost` either way. Any local program can connect as any database user without a password. The S3 stand-in checks neither credentials nor signatures.
+
+### What the stand-ins leave out
+
+Gobag’s S3 stand-in supports put, get, head, range requests, copy, metadata, object tags, multipart uploads, versioning and listing.
+
+- **Refused requests.** Gobag returns S3’s `NotImplemented` error (status 501) and changes nothing. This covers bucket settings (policy, lifecycle, CORS, encryption, website, public access block, replication, notifications, logging, inventory, analytics and metrics), object lock (legal hold and retention), restore, select and object attributes. Gobag also refuses appends, conditional deletes and requests to copy an object into a part of a multipart upload.
+- **Ignored settings.** Gobag ignores credentials, signatures, expiry dates on presigned URLs, access control lists, encryption headers, storage class and upload checksums without an error. On reads, Gobag also ignores `If-Match` and `If-Unmodified-Since`.
+- **Different results.** Gobag lists versions oldest first and returns everything for `max-keys=0`. Gobag accepts multipart uploads with parts smaller than 5 MB.
+
+Gobag’s Kafka stand-in supports producing, consuming, consumer groups and most admin calls. Gobag runs one broker, which reports itself as broker 0 at `127.0.0.1`. The broker has no TLS or SASL and compacts topics hourly.
+
+We ran these projects’ test suites in December 2026.
+
+| Test suite | Tests passed by Gobag | Tests passed by another server |
+| --- | --- | --- |
+| ceph/s3-tests | 233 of 635 | MinIO, 343 of 635 |
+| franz-go | 161 of 161 | Kafka 3.9, 155 of 155 |
+| kafka-go | 140 of 154 | Kafka 3.9, 147 of 154 |
+| kafkajs | 515 of 633 | Kafka 3.9, 500 of 633 |
+
+Run tests that go beyond the basic object calls against S3 itself or a fuller S3 server.
+
+### Text order in Postgres
+
+Gobag creates databases with an ICU collation that skips punctuation and symbols when comparing text. The Docker Postgres image’s `en_US.utf8` collation does the same. For example, `queue2` sorts before `queue_aaa`.
+
+On a list of 21,272 strings, 20 neighbouring pairs sorted differently in Gobag and the Docker image. Chinese, Japanese and Korean text can also sort differently on macOS and Linux. The two Postgres builds include different versions of ICU.
+
+If your project needs another order, use `COLLATE` in a query or create your own database with `CREATE DATABASE ... TEMPLATE template0 LOCALE_PROVIDER icu ICU_LOCALE '...' LOCALE 'C'`.
+
+In Gobag, `upper('ß')` returns `SS`. In the Docker image, the same call returns `ß`.
 
 ### Startup time and package size
 
-The first run of each Gobag version creates a Postgres template in your cache folder. Each run copies the template into a temporary folder.
+On the first run, Gobag creates a Postgres template in your cache folder. Gobag does this once for each combination of Gobag version and time zone. Each run copies the template into a temporary folder and checks the copy against a checksum. If the template is damaged, Gobag writes one line to `stderr` and rebuilds the template once.
+
+If Gobag cannot write to your cache folder, Gobag tries a private folder inside the system’s temporary folder. If that fails too, Gobag sets up Postgres on every start.
 
 We measured startup on an Apple Silicon Mac and in a Linux ARM64 container on the same Mac.
 
 | Platform | First run | Later runs |
 | --- | --- | --- |
-| macOS on Apple Silicon | 0.6 to 5.2 s | 32 to 34 ms |
-| Linux ARM64 | 0.3 to 0.4 s | 23 to 26 ms |
+| macOS on Apple Silicon | 0.5 to 5.2 s | 42 to 55 ms |
+| Linux ARM64 | 0.3 to 0.4 s | 26 to 32 ms |
 
-We measured four first runs on macOS and two on Linux. The later times cover twelve runs on each platform.
+We measured six first runs on macOS and four on Linux, then thirteen later runs on each platform. A new Postgres connection took about 1.3 ms on the Mac and 0.7 ms in the Linux container.
 
 npm installs the platform package for your machine.
 
@@ -143,11 +176,27 @@ npm installs the platform package for your machine.
 
 ### Cleanup
 
-Gobag forwards stop signals to the command Gobag started. With `gobag run -- sh -c 'a && b'`, the shell receives the signal. Gobag does not forward the signal to the shell’s children.
+When your command ends, Gobag stops the services and deletes the run’s temporary folder.
 
-Pressing Ctrl-C in a terminal is different. The terminal sends the signal to the command and its children.
+Gobag passes `SIGTERM`, `SIGINT` and `SIGHUP` on to every process in your command. With `gobag run -- sh -c 'a && b'`, the shell and its children receive the signal. If the command is still running 10 seconds later, Gobag kills the command, prints a message and exits with code 137.
 
-If Gobag is killed before cleanup, Postgres and Valkey can keep running. The next time Gobag starts services, Gobag checks for leftover processes, stops them and removes their temporary folders.
+When you press Ctrl-C, the terminal sends the signal directly to the command and its children. Gobag waits for the command without starting the 10-second timer. In the foreground of a terminal, Gobag cannot tell `kill -INT` from Ctrl-C, so Gobag does not pass `kill -INT` on.
+
+Gobag starts a small watcher process for each run. If Gobag is killed, even with `SIGKILL`, the watcher stops the command, Postgres and Valkey and deletes the temporary folder within a few seconds. If the watcher is killed too, for example by `killall -9 gobag`, Gobag cleans up on the next start.
+
+If Postgres or Valkey stops during a run, Gobag prints the service name and the end of its log. `gobag up` exits with code 1. `gobag run` keeps your command’s exit code. If Postgres is killed, Gobag releases its shared memory and semaphores when the run ends.
+
+macOS allows 32 Postgres servers at a time across the machine. That limits Gobag to 32 concurrent runs on macOS. On Linux, we ran 64 at once.
+
+In December 2026, `tests/reliability` killed Gobag at random times with four signals, ran repeated start and stop cycles, started several copies of Gobag at once and tested faults including a damaged template, a full disk, a missing server program and a killed server.
+
+| Platform | Kills | Start and stop cycles | Concurrent runs |
+| --- | --- | --- | --- |
+| Linux x64 | 400 | 2,000 | 32 at once for 20 rounds |
+| Linux ARM64 | 400 | 2,000 | 32 at once for 20 rounds |
+| macOS | 60 | 300 | 8 at once for 5 rounds |
+
+No run failed or left anything behind.
 
 ## Development
 

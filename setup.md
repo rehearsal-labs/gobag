@@ -13,11 +13,12 @@ To keep the services running between commands, use `npx gobag up`. Gobag prints 
 ## What to tell the user
 
 - Postgres and Valkey are the real engines. Valkey is the open fork of Redis.
-- S3 and Kafka are stand-ins that run inside Gobag. A test that passes against them can still fail against S3 or Kafka.
+- S3 and Kafka are stand-ins that run inside Gobag. The S3 stand-in supports the basic object calls and refuses requests for features it lacks with `NotImplemented`. A test that passes against a stand-in can still fail against S3 or Kafka.
 - Gobag requires macOS 13 or later on Apple Silicon, or Linux on x64 or ARM64 with glibc 2.27 or later and libstdc++. Run Gobag as a regular user. The `npx` commands require Node.js 20 or later.
 - Use Gobag only for test data. Postgres runs with durability off. Any local program can connect as any database user without a password.
 
 ## When something fails
 
 - If Gobag prints the end of the Postgres or Valkey log, show those lines to the user.
-- If Gobag is killed before cleanup, Postgres and Valkey can keep running. The next time Gobag starts services, Gobag checks for leftover processes, stops them and removes their temporary folders.
+- If a test gets `NotImplemented` (status 501) from the S3 address, the test uses a feature the stand-in lacks. Tell the user that the test needs S3 itself or a fuller S3 server.
+- If Gobag is killed, its watcher stops the services and deletes the temporary folder within a few seconds. Nothing needs to be cleaned up by hand.
