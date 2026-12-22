@@ -1,4 +1,5 @@
 [
-  {"name": "connect-x64", "runner": "ubuntu-24.04", "minutes": 5, "run": "gobag run -- bash $TRIAL/connect/connect.sh"},
-  {"name": "connect-arm64", "runner": "ubuntu-24.04-arm", "minutes": 5, "run": "gobag run -- bash $TRIAL/connect/connect.sh"}
+  {"name": "arm-settle-plain-icu-1", "runner": "ubuntu-24.04-arm", "minutes": 13, "run": "bash $TRIAL/fetch.sh timgit/pg-boss 6d6e49e54470d79cdcad552fc68b75478821dd02 pg-boss; cd pg-boss; bash $TRIAL/pg-boss.install.sh > /dev/null; export ONLY='gobag|gobag-plain-icu'; gobag run -- bash -c 'SECOND_GOBAG=$DATABASE_URL gobag run -- bash $TRIAL/repeat/settle-retry.sh 350'"},
+  {"name": "arm-settle-plain-icu-2", "runner": "ubuntu-24.04-arm", "minutes": 13, "run": "bash $TRIAL/fetch.sh timgit/pg-boss 6d6e49e54470d79cdcad552fc68b75478821dd02 pg-boss; cd pg-boss; bash $TRIAL/pg-boss.install.sh > /dev/null; export ONLY='gobag|gobag-plain-icu'; gobag run -- bash -c 'SECOND_GOBAG=$DATABASE_URL gobag run -- bash $TRIAL/repeat/settle-retry.sh 350'"},
+  {"name": "arm-settle-plain-icu-3", "runner": "ubuntu-24.04-arm", "minutes": 13, "run": "bash $TRIAL/fetch.sh timgit/pg-boss 6d6e49e54470d79cdcad552fc68b75478821dd02 pg-boss; cd pg-boss; bash $TRIAL/pg-boss.install.sh > /dev/null; export ONLY='gobag|gobag-plain-icu'; gobag run -- bash -c 'SECOND_GOBAG=$DATABASE_URL gobag run -- bash $TRIAL/repeat/settle-retry.sh 350'"}
 ]
