@@ -44,7 +44,7 @@ func main() {
 	flag.StringVar(&h.gobag, "gobag", "", "the built gobag, inside its bundle folder")
 	flag.StringVar(&h.evidence, "evidence", "build/evidence", "the folder for the summary and the evidence of failures")
 	flag.StringVar(&h.small, "small-folder", "", "an empty file system of about 64 MB, for the full disk")
-	scenarios := flag.String("scenarios", "faults,codes,kills,hold,at-once,ramp,soak", "the scenarios to run")
+	scenarios := flag.String("scenarios", "codes,kills,at-once,ramp,faults,soak", "the scenarios to run; kills has the hold beside it")
 	soak := flag.Int("soak", 60, "start and stop cycles in a row")
 	kills := flag.Int("kills", 24, "kills in all, spread evenly over four signals and three phases")
 	codes := flag.Int("codes", 1, "rounds over all exit codes")
@@ -79,15 +79,21 @@ func main() {
 			h.note("The scenario %s took %s.", name, time.Since(began).Round(time.Second))
 		}
 	}
-	run("faults", h.faults)
 	run("codes", func() { h.codes(*codes) })
-	// The hold runs beside the kills, so it also shows that no kill disturbs another Gobag.
-	var holding sync.WaitGroup
-	holding.Go(func() { run("hold", func() { h.hold(*hold) }) })
-	run("kills", func() { h.watchUsage("kills", func() { h.kills(*kills) }) })
-	holding.Wait()
+	run("kills", func() {
+		// The hold runs beside the kills, so it also shows that no kill disturbs another Gobag.
+		h.watchUsage("kills and hold", func() {
+			var holding sync.WaitGroup
+			holding.Go(func() { h.hold(*hold) })
+			h.kills(*kills)
+			holding.Wait()
+		})
+	})
 	run("at-once", func() { h.watchUsage("many at once", func() { h.atOnce(*atOnce, *rounds) }) })
 	run("ramp", func() { h.ramp(*ramp) })
+	// The faults come after the ramp, because a Postgres killed by SIGKILL uses up one of the 32
+	// shared memory segments of a Mac.
+	run("faults", h.faults)
 	run("soak", func() { h.watchUsage("soak", func() { h.soak(*soak) }) })
 	h.record("after everything", "C8", h.strays(), nil)
 	if finish() > 0 {
