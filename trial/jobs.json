@@ -1,5 +1,5 @@
 [
-  { "name": "s3", "runner": "ubuntu-24.04", "minutes": 20, "go": true, "run": "gobag run -- bash $TRIAL/stand-ins/s3.sh" },
-  { "name": "kafka-go-clients", "runner": "ubuntu-24.04", "minutes": 22, "go": true, "run": "bash $TRIAL/stand-ins/kafka.sh go" },
-  { "name": "kafka-js-client", "runner": "ubuntu-24.04", "minutes": 20, "run": "bash $TRIAL/stand-ins/kafka.sh js" }
+  { "name": "mac-suites", "runner": "macos-15", "minutes": 8, "limit": 9, "go": true, "run": "corepack enable; HOMEBREW_NO_AUTO_UPDATE=1 brew install -q libpq > /dev/null; export PATH=/opt/homebrew/opt/libpq/bin:$PATH; bash $TRIAL/suites.sh node-pg-migrate graphile-worker river" },
+  { "name": "arm-repeat-settle-retry", "runner": "ubuntu-24.04-arm", "minutes": 16, "run": "bash $TRIAL/fetch.sh timgit/pg-boss 6d6e49e54470d79cdcad552fc68b75478821dd02 pg-boss; cd pg-boss; bash $TRIAL/pg-boss.install.sh > /dev/null; gobag run -- bash $TRIAL/repeat/settle-retry.sh 300" },
+  { "name": "minio-js-and-sort", "runner": "ubuntu-24.04", "minutes": 16, "run": "gobag run -- bash $TRIAL/sort/sort.sh symbols; bash $TRIAL/fetch.sh minio/minio-js 1e50a93dbfb9a619f5c095fb42851e83fa7e0556 minio-js; (cd minio-js && npm install --ignore-scripts --no-audit --no-fund > /dev/null 2>&1); gobag run -- bash -c 'export SIDE=gobag ACCESS_KEY=trialaccess SECRET_KEY=trialsecretkey SERVER_ENDPOINT=${AWS_ENDPOINT_URL_S3#http://}; bash $TRIAL/stand-ins/minio-js.sh'; bash $TRIAL/stand-ins/table.sh" }
 ]

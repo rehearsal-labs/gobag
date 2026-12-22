@@ -28,7 +28,7 @@ jobs:
     needs: plan
     name: ${{ matrix.name }}
     runs-on: ${{ matrix.runner }}
-    timeout-minutes: ${{ matrix.minutes }}
+    timeout-minutes: ${{ matrix.limit || 45 }}
     strategy:
       fail-fast: false
       matrix:
@@ -61,6 +61,7 @@ jobs:
           echo "$RUNNER_TEMP/gobag/node_modules/.bin" >> "$GITHUB_PATH"
           "$RUNNER_TEMP/gobag/node_modules/.bin/gobag" demo
       - name: Run
+        timeout-minutes: ${{ matrix.minutes }}
         env:
           RUN: ${{ matrix.run }}
           TRIAL: ${{ github.workspace }}/trial

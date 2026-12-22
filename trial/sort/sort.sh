@@ -1,5 +1,6 @@
 # Sorts the corpus in Gobag's Postgres and, with the argument docker, in the postgres:18 image too,
-# and compares the two. Run it inside gobag run.
+# and compares the two. With the argument symbols it also sorts with a collation that skips symbols as
+# well as punctuation. Run it inside gobag run.
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 tools=$(mktemp -d)
@@ -13,6 +14,10 @@ node "$here/corpus.mjs" > "$OUT/corpus.jsonl"
     docker run -d -e POSTGRES_PASSWORD=postgres -p 5433:5432 postgres:18 > /dev/null
     until node "$here/sort.mjs" postgres://postgres:postgres@127.0.0.1:5433/postgres "$OUT/corpus.jsonl" "$OUT/docker.jsonl" 2> /dev/null; do sleep 1; done
     node "$here/sort.mjs" "$DATABASE_URL" "$OUT/corpus.jsonl" "$OUT/plain-icu.jsonl" und-x-icu
+  fi
+  if [ "${1:-}" = symbols ]; then
+    psql -q "$DATABASE_URL" -c "CREATE COLLATION \"skips-symbols\" (provider = icu, locale = 'und-u-ka-shifted-kv-symbol')"
+    node "$here/sort.mjs" "$DATABASE_URL" "$OUT/corpus.jsonl" "$OUT/symbols.jsonl" skips-symbols
   fi
   echo '```'
   if [ "${1:-}" = docker ]; then

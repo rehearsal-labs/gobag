@@ -24,9 +24,7 @@ for side in "gobag ${AWS_ENDPOINT_URL_S3#http://}" 'minio 127.0.0.1:9100'; do
     -e "s/^access_key = .*/access_key = $ACCESS_KEY/" -e "s/^secret_key = .*/secret_key = $SECRET_KEY/" s3-tests/s3tests.conf.SAMPLE > "$SIDE.conf"
   (cd s3-tests && S3TEST_CONF="$work/$SIDE.conf" PYTHONPATH="$here" timeout 480 ../venv/bin/python -m pytest -p s3_areas -q -n 4 --timeout 40 \
     -m "$scope" s3tests/functional/test_s3.py s3tests/functional/test_headers.py > "$OUT/s3-tests-$SIDE.log" 2>&1) || tail -1 "$OUT/s3-tests-$SIDE.log"
-  (cd minio-js && ENABLE_HTTPS=0 timeout 240 node_modules/.bin/mocha tests/functional/functional-tests.js \
-    --reporter json --reporter-option "output=$OUT/minio-js-$SIDE.json" > "$OUT/minio-js-$SIDE.log" 2>&1) || true
-  node "$here/mocha-results.mjs" "$OUT/minio-js-$SIDE.json" || echo "minio-js on $SIDE did not finish"
+  bash "$here/minio-js.sh"
   bash "$here/minio-go.sh" minio-go > "$OUT/minio-go-$SIDE.build.log" 2>&1 || tail -5 "$OUT/minio-go-$SIDE.build.log"
 done
 bash "$here/table.sh"

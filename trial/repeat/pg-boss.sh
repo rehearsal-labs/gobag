@@ -3,24 +3,7 @@
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 echo "$(nproc) processors" | tee -a "$GITHUB_STEP_SUMMARY"
-password=postgres
-docker run -d --name default -e POSTGRES_PASSWORD=$password postgres:18 > /dev/null
-# The same image with the three durability settings that Gobag turns off.
-docker run -d --name relaxed -e POSTGRES_PASSWORD=$password postgres:18 -c fsync=off -c synchronous_commit=off -c full_page_writes=off > /dev/null
-address() { docker inspect -f '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}' "$1"; }
-# The project's CI reaches Postgres on the Docker network too, not through a published port.
-sides="gobag:127.0.0.1:$(node -p 'new URL(process.env.DATABASE_URL).port') docker:$(address default):5432 docker-durability-off:$(address relaxed):5432"
-lanes=6
-for side in $sides; do
-  IFS=: read -r name host port <<< "$side"
-  until PGPASSWORD=$password psql -h "$host" -p "$port" -U postgres -c 'SELECT 1' > /dev/null 2>&1; do sleep 0.5; done
-  for lane in $(seq $lanes); do PGPASSWORD=$password psql -q -h "$host" -p "$port" -U postgres -c "CREATE DATABASE pgboss$lane"; done
-done
-# Each lane has its own database, whose name the project reads from this file only.
-for lane in $(seq $lanes); do
-  cp -al . "../lane$lane"
-  sed "s/\"pgboss\"/\"pgboss$lane\"/" test/config.json > config.tmp && rm "../lane$lane/test/config.json" && mv config.tmp "../lane$lane/test/config.json"
-done
+. "$here/pg-boss-sides.sh"
 vitest="node_modules/.bin/vitest run --typecheck.enabled=false test/listenNotifyTest.ts"
 # The one test alone, sides in turns, with the time left before each heartbeat would be given up.
 for attempt in $(seq "$1"); do
