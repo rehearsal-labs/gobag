@@ -96,10 +96,10 @@ func start(usual bool, command []string) (*services, error) {
 
 	data := filepath.Join(started.folder, postgresData)
 	started.postgres = &server{name: "Postgres", program: postgresProgram(bundle),
-		ready: func(*server) bool { return postgresReady(data) },
+		ready: func(s *server) bool { return postgresReady(data) && postgresListens(s) },
 		arguments: func(port int) []string {
 			return []string{"-D", data, "-p", strconv.Itoa(port),
-				"-c", "listen_addresses=127.0.0.1", "-c", "unix_socket_directories=",
+				"-c", "listen_addresses=" + strings.Join(loopbacks(), ","), "-c", "unix_socket_directories=",
 				"-c", "fsync=off", "-c", "synchronous_commit=off", "-c", "full_page_writes=off",
 				// The processes that Postgres starts show this name in place of a command line.
 				"-c", "cluster_name=" + filepath.Base(started.folder)}
@@ -117,8 +117,8 @@ func start(usual bool, command []string) (*services, error) {
 	started.valkey = &server{name: "Valkey", program: filepath.Join(bundle, "valkey-server"),
 		ready: valkeyReady,
 		arguments: func(port int) []string {
-			return []string{"--port", strconv.Itoa(port), "--bind", "127.0.0.1", "--save", "", "--appendonly", "no",
-				"--dir", valkeyFolder, "--set-proc-title", "no"}
+			return append([]string{"--port", strconv.Itoa(port), "--save", "", "--appendonly", "no",
+				"--dir", valkeyFolder, "--set-proc-title", "no", "--bind"}, loopbacks()...)
 		}}
 	valkeyError := os.Mkdir(valkeyFolder, 0o700)
 	if valkeyError == nil {
@@ -130,7 +130,7 @@ func start(usual bool, command []string) (*services, error) {
 		started.s3Port = s3Listener.Addr().(*net.TCPAddr).Port
 		// Buckets are created on first use, so tests need no setup step.
 		faker := gofakes3.New(s3mem.New(), gofakes3.WithAutoBucket(true), gofakes3.WithLogger(gofakes3.DiscardLog()))
-		started.s3 = &http.Server{Handler: faker.Server()}
+		started.s3 = &http.Server{Handler: refuseUnsupported(faker.Server()), ErrorLog: silent}
 		go started.s3.Serve(s3Listener)
 	}
 
@@ -482,17 +482,20 @@ func valkeyReady(s *server) bool {
 	return err == nil && strings.Contains(info, "process_id:"+strconv.Itoa(s.command.Process.Pid)+"\r\n")
 }
 
-// listen opens the usual port when no program answers on it, and a free port otherwise. Answering
-// is checked first because macOS lets two programs listen on one port at different addresses.
+// listen opens the usual port when no program has it, and a free port otherwise.
 func listen(usual int) (net.Listener, error) {
 	if usual > 0 {
-		if connection, err := net.DialTimeout("tcp", address(usual), 200*time.Millisecond); err == nil {
-			connection.Close()
-		} else if listener, err := net.Listen("tcp", address(usual)); err == nil {
+		if listener, err := listenOn(usual); err == nil {
 			return listener, nil
 		}
 	}
-	return net.Listen("tcp", address(0))
+	// The system finds a port that is free on 127.0.0.1, and another program can have it on ::1.
+	for attempt := 1; ; attempt++ {
+		listener, err := listenOn(0)
+		if err == nil || attempt == 10 {
+			return listener, err
+		}
+	}
 }
 
 func freePort(usual int) (int, error) {
