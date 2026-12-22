@@ -1,3 +1,5 @@
 [
-  { "name": "mac-river", "runner": "macos-15", "minutes": 7, "limit": 8, "go": true, "run": "sudo hostname runner; HOMEBREW_NO_AUTO_UPDATE=1 brew install -q libpq > /dev/null; export PATH=/opt/homebrew/opt/libpq/bin:$PATH; bash $TRIAL/suites.sh river" }
+  {"name": "arm-settle-same-path-1", "runner": "ubuntu-24.04-arm", "minutes": 20, "run": "bash $TRIAL/fetch.sh timgit/pg-boss 6d6e49e54470d79cdcad552fc68b75478821dd02 pg-boss; cd pg-boss; bash $TRIAL/pg-boss.install.sh > /dev/null; export ONLY='gobag|docker-same-path'; gobag run -- bash $TRIAL/repeat/settle-retry.sh 500"},
+  {"name": "arm-settle-same-path-2", "runner": "ubuntu-24.04-arm", "minutes": 20, "run": "bash $TRIAL/fetch.sh timgit/pg-boss 6d6e49e54470d79cdcad552fc68b75478821dd02 pg-boss; cd pg-boss; bash $TRIAL/pg-boss.install.sh > /dev/null; export ONLY='gobag|docker-same-path'; gobag run -- bash $TRIAL/repeat/settle-retry.sh 500"},
+  {"name": "heartbeat-same-path", "runner": "ubuntu-24.04", "minutes": 20, "run": "bash $TRIAL/fetch.sh timgit/pg-boss 6d6e49e54470d79cdcad552fc68b75478821dd02 pg-boss; cd pg-boss; bash $TRIAL/pg-boss.install.sh > /dev/null; export ONLY='gobag|docker-same-path'; gobag run -- bash $TRIAL/repeat/pg-boss.sh 120 0"}
 ]

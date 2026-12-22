@@ -1,12 +1,16 @@
-# Starts Postgres in Docker twice beside Gobag's, and copies the pg-boss checkout once per lane. Sets
-# $sides (name:host:port) and $lanes. Sourced by the scripts that repeat pg-boss's tests.
+# Starts Postgres in Docker three times beside Gobag's, and copies the pg-boss checkout once per lane.
+# Sets $sides (name:host:port) and $lanes. Sourced by the scripts that repeat pg-boss's tests. ONLY, a
+# pattern, limits the sides.
 password=postgres
 docker run -d --name default -e POSTGRES_PASSWORD=$password postgres:18 > /dev/null
 # The same image with the three durability settings that Gobag turns off.
 docker run -d --name relaxed -e POSTGRES_PASSWORD=$password postgres:18 -c fsync=off -c synchronous_commit=off -c full_page_writes=off > /dev/null
+# As Gobag's in durability and in network path: on the machine's own 127.0.0.1, with no bridge between.
+docker run -d --name host --network host -e POSTGRES_PASSWORD=$password postgres:18 -c port=5434 -c listen_addresses=127.0.0.1 -c fsync=off -c synchronous_commit=off -c full_page_writes=off > /dev/null
 address() { docker inspect -f '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}' "$1"; }
 # The project's CI reaches Postgres on the Docker network too, not through a published port.
-sides="gobag:127.0.0.1:$(node -p 'new URL(process.env.DATABASE_URL).port') docker:$(address default):5432 docker-durability-off:$(address relaxed):5432"
+sides="gobag:127.0.0.1:$(node -p 'new URL(process.env.DATABASE_URL).port') docker:$(address default):5432 docker-durability-off:$(address relaxed):5432 docker-same-path:127.0.0.1:5434"
+sides=$(tr ' ' '\n' <<< "$sides" | grep -E "^(${ONLY:-.*}):")
 lanes=6
 for side in $sides; do
   IFS=: read -r name host port <<< "$side"
