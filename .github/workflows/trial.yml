@@ -1,0 +1,77 @@
+name: Trial
+# Runs other projects' own tests with Gobag in place of their Docker services, and measures where the
+# two differ. A push runs only the jobs listed in trial/jobs.json.
+# It lives on trial branches only and never runs for main.
+on:
+  push:
+    branches: ['trial/**']
+
+permissions:
+  contents: read
+  actions: read
+
+env:
+  # The CI run on main whose packed archives are installed here.
+  GOBAG_CI_RUN: '50916189454'
+
+jobs:
+  plan:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 2
+    outputs:
+      jobs: ${{ steps.read.outputs.jobs }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - id: read
+        run: echo "jobs=$(jq -c . trial/jobs.json)" >> "$GITHUB_OUTPUT"
+  trial:
+    needs: plan
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: ${{ matrix.minutes }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(needs.plan.outputs.jobs) }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '24'
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        if: matrix.go
+        with:
+          go-version: stable
+          cache: false
+      - name: Install Gobag from the packed archives
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          case "$RUNNER_OS-$RUNNER_ARCH" in
+            Linux-X64) platform=linux-x64 ;;
+            Linux-ARM64) platform=linux-arm64 ;;
+            macOS-ARM64) platform=darwin-arm64 ;;
+          esac
+          gh run download "$GOBAG_CI_RUN" -R "$GITHUB_REPOSITORY" -n gobag-release -D "$RUNNER_TEMP/dist"
+          (cd "$RUNNER_TEMP/dist" && shasum -a 256 -c SHA256SUMS > /dev/null)
+          npm install --prefix "$RUNNER_TEMP/gobag" --no-audit --no-fund \
+            "$RUNNER_TEMP/dist/gobag-0.1.0.tgz" "$RUNNER_TEMP/dist/rehearsal-labs-gobag-$platform-0.1.0.tgz"
+          echo "$RUNNER_TEMP/gobag/node_modules/.bin" >> "$GITHUB_PATH"
+          "$RUNNER_TEMP/gobag/node_modules/.bin/gobag" demo
+      - name: Run
+        env:
+          RUN: ${{ matrix.run }}
+          TRIAL: ${{ github.workspace }}/trial
+          OUT: ${{ github.workspace }}/out
+        run: |
+          mkdir -p "$OUT" "$RUNNER_TEMP/work"
+          cd "$RUNNER_TEMP/work"
+          bash -euo pipefail -c "$RUN"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: ${{ matrix.name }}
+          path: out
+          retention-days: 7

@@ -1,0 +1,27 @@
+[
+  {
+    "name": "repeat-pg-boss",
+    "runner": "ubuntu-24.04",
+    "minutes": 42,
+    "run": "bash $TRIAL/fetch.sh timgit/pg-boss 6d6e49e54470d79cdcad552fc68b75478821dd02 pg-boss; cd pg-boss; bash $TRIAL/pg-boss.install.sh; gobag run -- bash $TRIAL/repeat/pg-boss.sh 120 102"
+  },
+  {
+    "name": "repeat-bullmq-and-sort",
+    "runner": "ubuntu-24.04",
+    "minutes": 26,
+    "run": "gobag run -- bash $TRIAL/sort/sort.sh docker; bash $TRIAL/fetch.sh taskforcesh/bullmq 092c3422fcd818fb48c0ddc348170687edd09b78 bullmq; cd bullmq; bash $TRIAL/bullmq.install.sh; gobag run -- bash $TRIAL/repeat/bullmq.sh 120 16"
+  },
+  {
+    "name": "arm-suites-and-sort",
+    "runner": "ubuntu-24.04-arm",
+    "minutes": 30,
+    "go": true,
+    "run": "gobag run -- bash $TRIAL/sort/sort.sh; bash $TRIAL/suites.sh graphile-worker node-pg-migrate river asynq bullmq"
+  },
+  {
+    "name": "arm-pg-boss",
+    "runner": "ubuntu-24.04-arm",
+    "minutes": 22,
+    "run": "bash $TRIAL/suites.sh pg-boss"
+  }
+]
