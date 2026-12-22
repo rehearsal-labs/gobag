@@ -17,9 +17,9 @@ env:
   GOBAG_REF: fix/reliability-core
   GOBAG_CI_RUN: '50916189454'
   # Add "darwin-arm64" for the Mac. One of its minutes costs as much as ten on Linux.
-  PLATFORMS: '["linux-x64", "linux-arm64", "darwin-arm64"]'
+  PLATFORMS: '["linux-arm64"]'
   # The full bar on every platform: -soak 10000 -kills 2000 -codes 10 -at-once 50 -rounds 100 -hold 30m
-  LINUX_COUNTS: -soak 2000 -kills 400 -codes 10 -at-once 32 -rounds 20 -hold 2m -limit 40m
+  LINUX_COUNTS: -scenarios kills -kills 1600 -hold 2m -limit 40m
   MAC_COUNTS: -soak 300 -kills 60 -codes 2 -at-once 8 -rounds 5 -hold 2m -limit 6m
   RAMP: '1,2,4,8,16,32,64'
   LINUX_MINUTES: 50

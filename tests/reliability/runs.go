@@ -283,6 +283,9 @@ func (h *harness) watchUsage(scenario string, run func()) {
 		problem := ""
 		if after > before[name] {
 			problem = fmt.Sprintf("%s grew from %d to %d", name, before[name], after)
+			// Which pieces are left, and who made them, is what points to the kill that left them.
+			listing, _ := exec.Command("sh", "-c", "cat /proc/sysvipc/shm 2>/dev/null || ipcs -m -a; ls -l /dev/shm 2>/dev/null; ps -eo pid,ppid,etime,args | grep -E 'postgres|valkey|gobag' | grep -v grep").CombinedOutput()
+			os.WriteFile(filepath.Join(h.evidence, "usage-"+strings.ReplaceAll(scenario+" "+name, " ", "-")+".txt"), listing, 0o644)
 		}
 		h.record(scenario+": "+name, "C8", problem, nil)
 	}

@@ -14,6 +14,10 @@ import (
 )
 
 // fault is one thing that goes wrong. Without arguments the run reads the whole database.
+// taken keeps the listeners on the usual ports. One that nothing refers to is closed when Go
+// collects memory, and the port would be free again.
+var taken []net.Listener
+
 type fault struct {
 	name, contract string
 	prepare        func(p *place)
@@ -102,7 +106,13 @@ func (h *harness) faults() {
 	if onGitHub {
 		// Nothing else listens on the usual ports there.
 		faults = append(faults, fault{name: "up: usual ports taken", contract: "C6", arguments: []string{"up"},
-			prepare: func(p *place) { net.Listen("tcp", "127.0.0.1:5432"); net.Listen("tcp", "127.0.0.1:9092") },
+			prepare: func(p *place) {
+				for _, address := range []string{"127.0.0.1:5432", "127.0.0.1:9092"} {
+					if listener, err := net.Listen("tcp", address); err == nil {
+						taken = append(taken, listener)
+					}
+				}
+			},
 			during: func(p *place, r *running) (problem string) {
 				if text := read(r.output); strings.Contains(text, ":5432/") || strings.Contains(text, ":9092\n") {
 					problem = "up printed a port that was taken"
