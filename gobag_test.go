@@ -20,6 +20,8 @@ import (
 	"testing"
 	"time"
 	"unsafe"
+
+	"golang.org/x/sys/unix"
 )
 
 // The tests run the built bundle. The command they give to gobag run is this test binary again,
@@ -531,6 +533,13 @@ func TestServerThatDiesIsReported(t *testing.T) {
 
 	// run keeps the command's exit code.
 	command, servers, mark := startWaiting(t, temporary)
+	// A killed Postgres cannot give its shared memory back, so Gobag does.
+	status, _ := os.ReadFile(filepath.Join(entries(temporary, runFolderPrefix)[0], postgresData, "postmaster.pid"))
+	recorded := strings.Fields(strings.Split(string(status)+strings.Repeat("\n", 7), "\n")[6])
+	if len(recorded) != 2 {
+		t.Fatalf("Postgres recorded no shared memory:\n%s", status)
+	}
+	sharedMemory, _ := strconv.Atoi(recorded[1])
 	syscall.Kill(servers[0].pid, syscall.SIGKILL)
 	reported := within(5*time.Second, func() bool {
 		said, _ := os.ReadFile(mark + ".errors")
@@ -542,6 +551,9 @@ func TestServerThatDiesIsReported(t *testing.T) {
 		t.Errorf("run ended with exit code %d, want 7, and reported the end of Postgres: %v", code, reported)
 	}
 	expectNoLeftovers(t, temporary)
+	if _, err := unix.SysvShmCtl(sharedMemory, unix.IPC_STAT, &unix.SysvShmDesc{}); err == nil {
+		t.Errorf("the shared memory of the killed Postgres is still held")
+	}
 
 	// demo fails, although the server may have passed its check. Gobag is held still meanwhile, so
 	// that the demo cannot end first.

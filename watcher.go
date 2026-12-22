@@ -190,6 +190,7 @@ func end(find func() []process, stop func(process) syscall.Signal, grace time.Du
 // clean stops the servers of a run whose Gobag is gone and deletes its folder.
 func clean(folder string) {
 	end(func() []process { return serversOf(folder) }, func(one process) syscall.Signal { return quitSignals[one.name] }, serverGrace)
+	releaseSharedMemory(folder)
 	os.RemoveAll(folder)
 	os.RemoveAll(unnamed(folder))
 }

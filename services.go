@@ -17,6 +17,7 @@ import (
 	"github.com/johannesboyne/gofakes3"
 	"github.com/johannesboyne/gofakes3/backend/s3mem"
 	"github.com/twmb/franz-go/pkg/kfake"
+	"golang.org/x/sys/unix"
 )
 
 // Each run keeps everything in one temporary folder. Its lock file is held for the whole run,
@@ -179,6 +180,7 @@ func (s *services) stop() bool {
 		// They run inside Gobag, so they are gone at the latest when Gobag ends.
 	}
 	err := errors.Join(s.postgres.stop(), s.valkey.stop())
+	releaseSharedMemory(s.folder)
 	if left := os.RemoveAll(s.folder); left != nil {
 		err = errors.Join(err, fmt.Errorf("Gobag could not delete %s: %v\nDelete that folder by hand.", s.folder, left))
 	}
@@ -207,6 +209,33 @@ func (s *services) reportEnded() {
 				one.name, one.command.ProcessState, one.endOfLog(), one.name, issues)
 		}
 	}
+}
+
+// releaseSharedMemory gives back the piece of shared memory of a Postgres that was killed before
+// it could do so itself. Postgres records the piece in its data folder. macOS has only 32 such
+// pieces for all programs, and nothing else frees one before the next restart of the computer.
+func releaseSharedMemory(folder string) {
+	content, _ := os.ReadFile(filepath.Join(folder, postgresData, "postmaster.pid"))
+	lines := strings.Split(string(content), "\n")
+	if len(lines) < 7 {
+		return
+	}
+	pid, _ := strconv.Atoi(strings.TrimSpace(lines[0]))
+	// The seventh line holds the key and the id of the piece.
+	recorded := strings.Fields(lines[6])
+	if pid <= 0 || len(recorded) != 2 {
+		return
+	}
+	id, err := strconv.Atoi(recorded[1])
+	var piece unix.SysvShmDesc
+	if err == nil {
+		_, err = unix.SysvShmCtl(id, unix.IPC_STAT, &piece)
+	}
+	// A piece that another process made, or whose Postgres still runs, is left alone.
+	if err != nil || int(piece.Cpid) != pid || syscall.Kill(pid, 0) != syscall.ESRCH {
+		return
+	}
+	unix.SysvShmCtl(id, unix.IPC_RMID, nil)
 }
 
 // prepare cleans up after runs that nothing else cleaned up, starts this run's watcher and makes
