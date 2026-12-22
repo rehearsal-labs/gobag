@@ -134,8 +134,10 @@ func (p process) program() string {
 	return strings.TrimSuffix(filepath.Base(strings.SplitN(p.command, " ", 2)[0]), ":")
 }
 
-func (p process) isServer() bool {
-	return slices.Contains([]string{"postgres", "initdb", "valkey-server"}, p.program())
+// isGobags tells the servers, and helpers that Gobag may start from its own program, from the
+// processes of the command.
+func (p process) isGobags() bool {
+	return slices.Contains([]string{"postgres", "initdb", "valkey-server", "gobag"}, p.program())
 }
 
 // processes lists all processes except ended ones that wait to be collected.
@@ -200,7 +202,7 @@ func (r *running) left(limit time.Duration, services bool) string {
 	for {
 		late, names := time.Since(r.ended) > limit, []string{}
 		for _, one := range r.place.look() {
-			if one.isServer() == services {
+			if one.isGobags() == services {
 				names = append(names, one.program())
 			}
 		}
@@ -226,7 +228,7 @@ func (p *place) sweep(everything bool) {
 	for wait, stopped := 0, false; wait < 100 && !stopped; wait++ {
 		stopped = true
 		for _, one := range p.look() {
-			if one.isServer() && !everything {
+			if one.isGobags() && !everything {
 				continue
 			}
 			stopped = false
@@ -284,7 +286,7 @@ func (h *harness) watchUsage(scenario string, run func()) {
 // strays finds processes of any attempt, and on a machine of its own any server, at the very end.
 func (h *harness) strays() string {
 	for _, one := range processes() {
-		if one.pid != os.Getpid() && (strings.Contains(one.command, h.folder) || onGitHub && one.isServer()) {
+		if one.pid != os.Getpid() && (strings.Contains(one.command, h.folder) || onGitHub && one.isGobags()) {
 			return "left running: " + one.command
 		}
 	}
