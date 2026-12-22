@@ -4,7 +4,6 @@ package main
 import (
 	"fmt"
 	"os"
-	"os/exec"
 	"os/signal"
 	"strings"
 	"syscall"
@@ -69,8 +68,8 @@ func catchSignals() chan os.Signal {
 }
 
 // begin starts the services. When it cannot, or a stop signal arrived meanwhile, it returns the exit code.
-func begin(signals chan os.Signal, usual bool) (*services, int) {
-	started, err := start(usual)
+func begin(signals chan os.Signal, usual bool, command ...string) (*services, int) {
+	started, err := start(usual, command)
 	if code, stopped := signalled(signals); stopped {
 		if err == nil {
 			started.stop()
@@ -86,35 +85,23 @@ func begin(signals chan os.Signal, usual bool) (*services, int) {
 
 func run(command []string) int {
 	signals := catchSignals()
-	started, code := begin(signals, false)
+	started, code := begin(signals, false, command...)
 	if started == nil {
 		return code
 	}
 	defer started.stop()
 
-	environment := append(os.Environ(), started.environment()...)
+	settings := started.environment()
 	// AWS clients refuse to start without credentials and a region. The S3 stand-in checks neither.
 	for _, setting := range []string{"AWS_ACCESS_KEY_ID=gobag", "AWS_SECRET_ACCESS_KEY=gobag", "AWS_REGION=us-east-1"} {
 		name, _, _ := strings.Cut(setting, "=")
 		if _, set := os.LookupEnv(name); !set {
-			environment = append(environment, setting)
+			settings = append(settings, setting)
 		}
 	}
-	child := exec.Command(started.watcher.Path, append([]string{internalArgument, starterRole}, command...)...)
-	child.Env, child.Stdin, child.Stdout, child.Stderr = environment, os.Stdin, os.Stdout, os.Stderr
-	child.ExtraFiles = []*os.File{started.pipe}
-	// With a process group of its own, the whole command can be signalled in one step. In a
-	// terminal it stays in Gobag's group instead, because the terminal sends Ctrl-C and Ctrl-Z to
-	// one group and lets only that group read.
-	ownGroup := foregroundGroup() == 0
-	child.SysProcAttr = &syscall.SysProcAttr{Setpgid: ownGroup}
-	if err := child.Start(); err != nil {
-		fmt.Fprintf(os.Stderr, "Gobag could not start %s: %v\nRun Gobag again.\n", command[0], err)
-		return 127
-	}
+	child, ownGroup := started.command, started.command.SysProcAttr.Setpgid
 	processes := newTree(processOf(child.Process.Pid))
-	exited := make(chan struct{})
-	go func() { child.Wait(); close(exited) }()
+	started.release(settings)
 	var overdue <-chan time.Time
 	killed := false
 	for {
@@ -138,7 +125,7 @@ func run(command []string) int {
 			processes.signal(syscall.SIGKILL)
 		case <-started.ended:
 			started.reportEnded()
-		case <-exited:
+		case <-started.exited:
 			// A server that ended may be the reason why the command ended.
 			started.reportEnded()
 			if status := child.ProcessState.Sys().(syscall.WaitStatus); status.Signaled() {

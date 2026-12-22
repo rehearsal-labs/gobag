@@ -9,6 +9,7 @@ import (
 	"os/exec"
 	"os/signal"
 	"path/filepath"
+	"slices"
 	"strings"
 	"syscall"
 	"time"
@@ -18,15 +19,16 @@ import (
 
 // Gobag starts itself again in two roles that a person never types. The watcher outlives Gobag
 // and cleans up when Gobag was killed. The starter tells the watcher which process the command
-// is, then turns into the command. Both hold an end of one pipe as file 3. Nothing but Gobag and
-// the starter can write to it, so the pipe ends when Gobag is gone, however it went.
+// is, waits until the services answer, then turns into the command. Both hold an end of one pipe as
+// file 3. Nothing but Gobag and the starter can write to it, so the pipe ends when Gobag is gone,
+// however it went. The starter gets the command's settings through a pipe of its own as file 4.
 const (
 	internalArgument = "internal"
 	watcherRole      = "watch"
 	starterRole      = "command"
 	finished         = "finished"
+	released         = "begin"
 	commandGrace     = 10 * time.Second
-	serverGrace      = 5 * time.Second
 )
 
 func internal(roleArguments []string) int {
@@ -80,23 +82,67 @@ func watch(folder string, grace time.Duration) {
 		end(command.processes, func(process) syscall.Signal { return syscall.SIGTERM }, grace)
 	}()
 	// A Gobag that starts now would take the lock and clean this folder too, and start later for it.
-	if lock, err := lockFile(filepath.Join(folder, lockName), serverGrace); err == nil {
+	if lock, err := lockFile(filepath.Join(folder, lockName), stopLimit); err == nil {
 		defer lock.Close()
 	}
-	clean(folder)
-	// A server that was just being started at the kill had no command line to find it by yet.
+	// No copy of Gobag is left that could start a server: each held the pipe until it had become
+	// that server. The last one may not show its command line yet, so the folder stays for a second look.
+	endServers(folder, "")
 	time.Sleep(time.Second)
-	clean(folder)
+	clean(filepath.Dir(os.Args[0]), folder)
 	<-stopped
 }
 
-// becomeCommand tells the watcher which process this is, then replaces it with the command. Had
-// Gobag told the watcher after the start instead, a kill in between would leave a command running
-// that the watcher does not know.
+// startCommand starts the starter before the services, so that its own start costs no time after them.
+func (s *services) startCommand(command []string) error {
+	reader, writer, err := os.Pipe()
+	if err != nil {
+		return err
+	}
+	defer reader.Close()
+	child := exec.Command(s.watcher.Path, append([]string{internalArgument, starterRole}, command...)...)
+	child.Stdin, child.Stdout, child.Stderr = os.Stdin, os.Stdout, os.Stderr
+	child.ExtraFiles = []*os.File{s.pipe, reader}
+	// With a process group of its own, the whole command can be signalled in one step. In a
+	// terminal it stays in Gobag's group instead, because the terminal sends Ctrl-C and Ctrl-Z to
+	// one group and lets only that group read.
+	child.SysProcAttr = &syscall.SysProcAttr{Setpgid: foregroundGroup() == 0}
+	if err := child.Start(); err != nil {
+		writer.Close()
+		return fmt.Errorf("Gobag could not start %s: %v\nRun Gobag again.", command[0], err)
+	}
+	s.command, s.settings, s.exited = child, writer, make(chan struct{})
+	go func() { child.Wait(); close(s.exited) }()
+	return nil
+}
+
+// release lets the command begin, with these settings added to its environment.
+func (s *services) release(settings []string) {
+	fmt.Fprintln(s.settings, strings.Join(append(settings, released), "\n"))
+	s.settings.Close()
+	s.settings = nil
+}
+
+// becomeCommand tells the watcher which process this is, waits for the settings, then replaces the
+// process with the command. Had Gobag told the watcher after the start instead, a kill in between
+// would leave a command running that the watcher does not know.
 func becomeCommand(command []string) int {
 	self, pipe := processOf(os.Getpid()), os.NewFile(3, "pipe")
 	fmt.Fprintln(pipe, self.pid, self.started, self.group)
 	pipe.Close()
+	settings := os.NewFile(4, "settings")
+	for lines := bufio.NewScanner(settings); ; {
+		if !lines.Scan() {
+			// Gobag ended before the services answered.
+			return 1
+		}
+		if lines.Text() == released {
+			break
+		}
+		name, value, _ := strings.Cut(lines.Text(), "=")
+		os.Setenv(name, value)
+	}
+	settings.Close()
 	path, err := exec.LookPath(command[0])
 	if err == nil {
 		err = &fs.PathError{Op: "exec", Path: path, Err: syscall.Exec(path, command, os.Environ())}
@@ -188,27 +234,39 @@ func end(find func() []process, stop func(process) syscall.Signal, grace time.Du
 }
 
 // clean stops the servers of a run whose Gobag is gone and deletes its folder.
-func clean(folder string) {
-	end(func() []process { return serversOf(folder) }, func(one process) syscall.Signal { return quitSignals[one.name] }, serverGrace)
-	releaseSharedMemory(folder)
+func clean(bundle, folder string) {
+	endServers(folder, "")
+	reclaimMemory(bundle, folder)
 	os.RemoveAll(folder)
 	os.RemoveAll(unnamed(folder))
 }
 
+// endServers stops the servers of a run, or only those with the program's name when it is given.
+func endServers(folder, program string) {
+	end(func() []process {
+		return slices.DeleteFunc(serversOf(folder), func(one process) bool { return program != "" && one.name != program })
+	}, func(one process) syscall.Signal { return quitSignals[one.name] }, stopLimit)
+}
+
 // serversOf finds a run's servers by their command lines, which name a folder inside the run's
-// folder. No process id has to be on record for that, and none can belong to another program.
+// folder. No process id has to be on record for that, and none can belong to another program. The
+// processes that Postgres starts are its own to stop. Once it is gone, they are found by the name
+// of the run, which they carry in place of a command line.
 func serversOf(folder string) []process {
-	var found []process
+	var servers, orphans []process
 	for _, one := range processes() {
 		if _, isServer := quitSignals[one.name]; !isServer {
 			continue
 		}
-		for _, argument := range arguments(one.pid) {
-			if strings.HasPrefix(argument, folder+string(filepath.Separator)) {
-				found = append(found, one)
-				break
-			}
+		line := arguments(one.pid)
+		if slices.ContainsFunc(line, func(argument string) bool { return strings.HasPrefix(argument, folder+string(filepath.Separator)) }) {
+			servers = append(servers, one)
+		} else if len(line) > 0 && strings.HasPrefix(line[0], "postgres: "+filepath.Base(folder)+": ") {
+			orphans = append(orphans, one)
 		}
 	}
-	return found
+	if slices.ContainsFunc(servers, func(one process) bool { return one.name == "postgres" }) {
+		return servers
+	}
+	return append(servers, orphans...)
 }

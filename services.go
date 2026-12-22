@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"math/rand/v2"
@@ -17,7 +18,6 @@ import (
 	"github.com/johannesboyne/gofakes3"
 	"github.com/johannesboyne/gofakes3/backend/s3mem"
 	"github.com/twmb/franz-go/pkg/kfake"
-	"golang.org/x/sys/unix"
 )
 
 // Each run keeps everything in one temporary folder. Its lock file is held for the whole run,
@@ -29,8 +29,10 @@ const (
 	lockName        = "lock"
 	postgresData    = "postgres"
 	valkeyData      = "valkey"
-	stopLimit       = 10 * time.Second
-	issues          = "https://github.com/rehearsal-labs/gobag/issues"
+	// Postgres itself gives its processes five seconds to stop at once before it kills them, and
+	// then gives its shared memory back. Gobag waits longer than that before it kills Postgres.
+	stopLimit = 10 * time.Second
+	issues    = "https://github.com/rehearsal-labs/gobag/issues"
 )
 
 // quitSignals holds how each program that Gobag starts is stopped. The data is thrown away, so
@@ -52,10 +54,14 @@ type server struct {
 }
 
 type services struct {
+	bundle    string
 	folder    string
 	lock      *os.File
 	watcher   *exec.Cmd
 	pipe      *os.File
+	command   *exec.Cmd     // is the starter until release
+	exited    chan struct{} // is closed when the command has ended
+	settings  *os.File      // is what the starter waits for
 	ended     chan struct{} // gets one value for each server that ends
 	postgres  *server
 	valkey    *server
@@ -66,7 +72,8 @@ type services struct {
 }
 
 // start starts the four services. With usual set, each takes its usual port when that port is free.
-func start(usual bool) (*services, error) {
+// A command gets its process now, and begins when release lets it.
+func start(usual bool, command []string) (*services, error) {
 	if os.Geteuid() == 0 {
 		return nil, errors.New("Gobag does not run as root, because Postgres refuses to. Run Gobag as a normal user.")
 	}
@@ -77,32 +84,32 @@ func start(usual bool) (*services, error) {
 	if err != nil {
 		return nil, fmt.Errorf("Gobag could not find its own files: %v\nInstall gobag again.", err)
 	}
-	bundle := filepath.Dir(executable)
 	started, err := prepare(executable)
 	if err != nil {
 		return nil, err
 	}
+	bundle := started.bundle
 	ports := [4]int{}
 	if usual {
 		ports = [4]int{5432, 6379, 9000, 9092}
 	}
 
 	data := filepath.Join(started.folder, postgresData)
-	started.postgres = &server{name: "Postgres", program: filepath.Join(bundle, "postgres", "bin", "postgres"),
+	started.postgres = &server{name: "Postgres", program: postgresProgram(bundle),
 		ready: func(*server) bool { return postgresReady(data) },
 		arguments: func(port int) []string {
 			return []string{"-D", data, "-p", strconv.Itoa(port),
 				"-c", "listen_addresses=127.0.0.1", "-c", "unix_socket_directories=",
-				"-c", "fsync=off", "-c", "synchronous_commit=off", "-c", "full_page_writes=off"}
+				"-c", "fsync=off", "-c", "synchronous_commit=off", "-c", "full_page_writes=off",
+				// The processes that Postgres starts show this name in place of a command line.
+				"-c", "cluster_name=" + filepath.Base(started.folder)}
 		}}
 	postgresStarted := make(chan error, 1)
-	go func() {
-		err := createData(bundle, filepath.Dir(started.folder), data)
-		if err == nil {
-			err = started.postgres.launch(started.folder, ports[0])
-		}
-		postgresStarted <- err
-	}()
+	go func() { postgresStarted <- started.startPostgres(data, ports[0]) }()
+	var commandError error
+	if len(command) > 0 {
+		commandError = started.startCommand(command)
+	}
 
 	// Both servers name a folder inside the run folder in their command line. That proves later
 	// that a leftover process is this run's.
@@ -135,7 +142,7 @@ func start(usual bool) (*services, error) {
 			kfake.ListenFn(func(string, string) (net.Listener, error) { return kafkaListener, nil }))
 	}
 
-	if err := errors.Join(<-postgresStarted, valkeyError, portError("S3", s3Error), portError("Kafka", kafkaError)); err != nil {
+	if err := errors.Join(<-postgresStarted, commandError, valkeyError, portError("S3", s3Error), portError("Kafka", kafkaError)); err != nil {
 		started.stop()
 		return nil, err
 	}
@@ -143,6 +150,29 @@ func start(usual bool) (*services, error) {
 		go func() { <-one.exited; started.ended <- struct{}{} }()
 	}
 	return started, nil
+}
+
+// startPostgres starts Postgres on a copy of the template. On macOS the template is still being
+// checked meanwhile. When it proves to be damaged, nothing has used this Postgres yet, and another
+// one takes its place.
+func (s *services) startPostgres(data string, usual int) error {
+	check, err := createData(s.bundle, filepath.Dir(s.folder), data, false)
+	if err != nil {
+		return err
+	}
+	err = s.postgres.launch(s.folder, usual)
+	if check() == nil {
+		return err
+	}
+	if err := s.postgres.stop(); err != nil {
+		return err
+	}
+	reclaimMemory(s.bundle, s.folder)
+	os.RemoveAll(data)
+	if _, err := createData(s.bundle, filepath.Dir(s.folder), data, true); err != nil {
+		return err
+	}
+	return s.postgres.launch(s.folder, usual)
 }
 
 func portError(name string, err error) error {
@@ -164,6 +194,12 @@ func (s *services) environment() []string {
 // stop stops the four services and deletes the run folder. When it cannot, it tells the person,
 // and the watcher tries again after Gobag has ended.
 func (s *services) stop() bool {
+	if s.settings != nil {
+		// The command has not begun. Its process only waits.
+		s.command.Process.Kill()
+		<-s.exited
+		s.settings.Close()
+	}
 	standIns := make(chan struct{})
 	go func() {
 		defer close(standIns)
@@ -180,7 +216,7 @@ func (s *services) stop() bool {
 		// They run inside Gobag, so they are gone at the latest when Gobag ends.
 	}
 	err := errors.Join(s.postgres.stop(), s.valkey.stop())
-	releaseSharedMemory(s.folder)
+	reclaimMemory(s.bundle, s.folder)
 	if left := os.RemoveAll(s.folder); left != nil {
 		err = errors.Join(err, fmt.Errorf("Gobag could not delete %s: %v\nDelete that folder by hand.", s.folder, left))
 	}
@@ -211,31 +247,34 @@ func (s *services) reportEnded() {
 	}
 }
 
-// releaseSharedMemory gives back the piece of shared memory of a Postgres that was killed before
-// it could do so itself. Postgres records the piece in its data folder. macOS has only 32 such
-// pieces for all programs, and nothing else frees one before the next restart of the computer.
-func releaseSharedMemory(folder string) {
-	content, _ := os.ReadFile(filepath.Join(folder, postgresData, "postmaster.pid"))
-	lines := strings.Split(string(content), "\n")
-	if len(lines) < 7 {
+// reclaimMemory gives back the shared memory and semaphores of a Postgres that was killed before it
+// could do so itself. They belong to no process, so nothing else frees them before the next restart
+// of the computer, and macOS has only 32 pieces of one kind for all programs. Postgres deletes its
+// record of itself after everything else, so a record without a server means that something is left.
+func reclaimMemory(bundle, folder string) {
+	data := filepath.Join(folder, postgresData)
+	record := filepath.Join(data, "postmaster.pid")
+	if _, err := os.Lstat(record); err != nil {
 		return
 	}
-	pid, _ := strconv.Atoi(strings.TrimSpace(lines[0]))
-	// The seventh line holds the key and the id of the piece.
-	recorded := strings.Fields(lines[6])
-	if pid <= 0 || len(recorded) != 2 {
-		return
+	// A query can run on without its server.
+	endServers(folder, "postgres")
+	limit, cancel := context.WithTimeout(context.Background(), stopLimit)
+	defer cancel()
+	for ; limit.Err() == nil; time.Sleep(50 * time.Millisecond) {
+		// Another program may have the process id in the record by now.
+		os.Remove(record)
+		// Postgres clears up after a predecessor in the same folder before it checks whether it
+		// could start there. It refuses for as long as any process still uses the memory.
+		err := exec.CommandContext(limit, postgresProgram(bundle), "--check", "-D", data).Run()
+		if refused := (*exec.ExitError)(nil); !errors.As(err, &refused) {
+			return
+		}
 	}
-	id, err := strconv.Atoi(recorded[1])
-	var piece unix.SysvShmDesc
-	if err == nil {
-		_, err = unix.SysvShmCtl(id, unix.IPC_STAT, &piece)
-	}
-	// A piece that another process made, or whose Postgres still runs, is left alone.
-	if err != nil || int(piece.Cpid) != pid || syscall.Kill(pid, 0) != syscall.ESRCH {
-		return
-	}
-	unix.SysvShmCtl(id, unix.IPC_RMID, nil)
+}
+
+func postgresProgram(bundle string) string {
+	return filepath.Join(bundle, "postgres", "bin", "postgres")
 }
 
 // prepare cleans up after runs that nothing else cleaned up, starts this run's watcher and makes
@@ -249,9 +288,10 @@ func prepare(executable string) (*services, error) {
 	if realPath, err := filepath.EvalSymlinks(temporary); err == nil {
 		temporary = realPath
 	}
-	removeLeftovers(temporary)
+	bundle := filepath.Dir(executable)
+	removeLeftovers(bundle, temporary)
 
-	started := &services{ended: make(chan struct{}, 2),
+	started := &services{ended: make(chan struct{}, 2), bundle: bundle,
 		folder: filepath.Join(temporary, runFolderPrefix+strconv.FormatUint(rand.Uint64(), 36))}
 	if err := started.startWatcher(executable); err != nil {
 		return nil, fmt.Errorf("Gobag could not start the process that cleans up after it: %v\nRun Gobag again.", err)
@@ -296,7 +336,7 @@ func lockFile(path string, wait time.Duration) (*os.File, error) {
 }
 
 // removeLeftovers cleans up after runs whose Gobag and watcher were both killed.
-func removeLeftovers(temporary string) {
+func removeLeftovers(bundle, temporary string) {
 	for _, folder := range entries(temporary, runFolderPrefix) {
 		if !isOwnFolder(folder) {
 			continue
@@ -306,7 +346,7 @@ func removeLeftovers(temporary string) {
 			continue
 		}
 		if lock, err := lockFile(filepath.Join(folder, lockName), 0); err == nil {
-			clean(folder)
+			clean(bundle, folder)
 			lock.Close()
 		}
 	}

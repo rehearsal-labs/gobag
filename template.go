@@ -16,6 +16,7 @@ import (
 	"runtime"
 	"slices"
 	"strconv"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -35,10 +36,18 @@ const (
 	lockLimit     = time.Minute
 )
 
-// ICU sorts the same on macOS and Linux. Its "shifted" variant skips punctuation when it
-// compares, as the en_US.utf8 of the Docker image does, so queue2 sorts before queue_aaa.
+// ICU's "shifted" variant skips punctuation when it compares, here with symbols, as the en_US.utf8
+// of the Docker image does, so queue2 sorts before queue_aaa. The macOS and Linux builds have
+// different versions of ICU, which sort some Chinese, Japanese and Korean text differently.
 var initdbOptions = []string{"-U", "postgres", "-A", "trust", "-E", "UTF8", "--locale=C", "--locale-provider=icu",
-	"--icu-locale=und-u-ka-shifted", "--no-sync", "--no-instructions"}
+	"--icu-locale=und-u-ka-shifted-kv-symbol", "--no-sync", "--no-instructions", "--no-clean"}
+
+// Each connection is a new process of Postgres. To read the language tag above, ICU loads a table
+// that takes each of them up to 12 ms. This is the same order in ICU's own spelling, which needs no
+// table. initdb and CREATE DATABASE write a tag whatever they are given, so it is set in the catalog.
+// The second line leaves initdb's 8 MB of log behind, which each run would copy for nothing.
+const finishTemplate = "UPDATE pg_database SET datlocale = '@colAlternate=shifted;kv=symbol'\n" +
+	"SELECT pg_switch_wal()\n"
 
 var (
 	errMissing = errors.New("there is no template")
@@ -51,7 +60,7 @@ func templateName(bundle string) string {
 	hash := sha256.New()
 	link, _ := os.Readlink("/etc/localtime")
 	zone, _ := os.ReadFile("/etc/localtime")
-	fmt.Fprintf(hash, "%s %q %q %q %q", version, initdbOptions, os.Getenv("TZ"), link, zone)
+	fmt.Fprintf(hash, "%s %q %q %q %q %q", version, initdbOptions, finishTemplate, os.Getenv("TZ"), link, zone)
 	for _, name := range []string{"postgres", "initdb"} {
 		// The linker stores an id of the whole build near the start of the program, so there is no
 		// need to read all of it.
@@ -67,14 +76,16 @@ func templateName(bundle string) string {
 
 // createData makes the run's Postgres data folder: a copy of the template, or the result of
 // initdb when there is no whole template. That result is then kept as the template. Without a
-// usable cache folder each start runs initdb, which is slow but works.
-func createData(bundle, temporary, data string) error {
+// usable cache folder each start runs initdb, which is slow but works. On macOS the copy is there
+// before the template is checked, so the caller asks check what is wrong with it. With recheck set,
+// createData returns only a copy that is proven whole.
+func createData(bundle, temporary, data string, recheck bool) (check func() error, err error) {
 	name, damaged, keepIn, keepError := templateName(bundle), false, "", error(nil)
 	// The first round needs no lock and no right to write. In the second, another Gobag may have
 	// made the template while this one waited for the lock.
 	for _, locked := range []bool{false, true} {
 		for _, cache := range cacheFolders(temporary) {
-			if keepIn != "" || !locked && !isTrusted(cache, temporary) {
+			if keepIn != "" || !locked && (recheck || !isTrusted(cache, temporary)) {
 				continue
 			}
 			if locked {
@@ -85,10 +96,14 @@ func createData(bundle, temporary, data string) error {
 				defer lock.Close()
 				keepIn = cache
 			}
-			err := copyTemplate(filepath.Join(cache, name), data)
-			if err != errMissing && err != errDamaged {
-				return err
+			check, err := copyTemplate(filepath.Join(cache, name), data)
+			if err == nil && locked {
+				err = check()
 			}
+			if err != errMissing && err != errDamaged {
+				return check, err
+			}
+			os.RemoveAll(data)
 			damaged = damaged || err == errDamaged
 		}
 	}
@@ -97,13 +112,19 @@ func createData(bundle, temporary, data string) error {
 	} else {
 		fmt.Fprintln(os.Stderr, "Gobag is setting up Postgres. This happens once for each Gobag version and time zone.")
 	}
-	// initdb works in the run's folder, so a killed Gobag leaves nothing half done in the cache.
+	// initdb works in the run's folder, so a killed Gobag leaves nothing half done in the cache. When
+	// it fails, its files stay for reclaimMemory.
 	deadline, cancel := context.WithTimeout(context.Background(), setUpLimit)
 	defer cancel()
 	initdb := exec.CommandContext(deadline, filepath.Join(bundle, "postgres", "bin", "initdb"), append([]string{"-D", data}, initdbOptions...)...)
-	initdb.WaitDelay = 5 * time.Second
-	if output, err := initdb.CombinedOutput(); err != nil {
-		return fmt.Errorf("Postgres could not set up its data in %s: %v\n%s\nCheck the free space there, then run Gobag again.", data, err, output)
+	finish := exec.CommandContext(deadline, postgresProgram(bundle), "--single", "-D", data,
+		"-c", "fsync=off", "-c", "wal_recycle=off", "-c", "exit_on_error=on", "postgres")
+	finish.Stdin = strings.NewReader(finishTemplate)
+	for _, step := range []*exec.Cmd{initdb, finish} {
+		step.WaitDelay = 5 * time.Second
+		if output, err := step.CombinedOutput(); err != nil {
+			return nil, fmt.Errorf("Postgres could not set up its data in %s: %v\n%s\nCheck the free space there, then run Gobag again.", data, err, output)
+		}
 	}
 	if keepIn != "" {
 		keepError = keepTemplate(data, keepIn, name)
@@ -111,7 +132,7 @@ func createData(bundle, temporary, data string) error {
 	if keepError != nil {
 		fmt.Fprintf(os.Stderr, "Gobag could not keep its Postgres template: %v\nEach start sets up Postgres again until that folder can be written and has free space.\n", keepError)
 	}
-	return nil
+	return func() error { return nil }, nil
 }
 
 // cacheFolders lists where templates may be, best first. The one in the temporary folder is for
@@ -141,31 +162,38 @@ func lockCache(cache, temporary string) (*os.File, error) {
 }
 
 // copyTemplate copies a template into the run's folder and checks all of it on the way, so a run
-// never starts from a template that lost files or whose files changed.
-func copyTemplate(template, data string) error {
+// never starts from a template that lost files or whose files changed. For a clone, which is there
+// at once, the caller has to call check. A copy is checked already.
+func copyTemplate(template, data string) (check func() error, err error) {
 	before, err := os.Stat(template)
 	if err != nil {
-		return errMissing
+		return nil, errMissing
 	}
 	recorded, _ := os.ReadFile(filepath.Join(template, checksumName))
 	source := filepath.Join(template, templateData)
-	checksum, err := cloneOrCopy(source, data)
-	// A template that is still in its place was not being deleted by another Gobag meanwhile.
-	after, gone := os.Stat(template)
-	if err == nil && checksum == string(recorded) && gone == nil && os.SameFile(before, after) {
-		// The time tells which templates are in use. A cache that cannot be written still works.
-		os.Chtimes(template, time.Now(), time.Now())
-		return nil
+	read, cloned := cloneOrCopy(source, data)
+	check = sync.OnceValue(func() error {
+		checksum, err := read()
+		// A template that is still in its place was not being deleted by another Gobag meanwhile.
+		after, gone := os.Stat(template)
+		if err == nil && checksum == string(recorded) && gone == nil && os.SameFile(before, after) {
+			// The time tells which templates are in use. A cache that cannot be written still works.
+			os.Chtimes(template, time.Now(), time.Now())
+			return nil
+		}
+		if gone != nil {
+			return errMissing
+		}
+		// When the template itself still reads well, the copy failed for another reason, such as a full disk.
+		if checksum, readError := copyFolder(source, ""); err != nil && readError == nil && checksum == string(recorded) {
+			return fmt.Errorf("Gobag could not copy its Postgres template to %s: %v\nCheck the free space there, then run Gobag again.", data, err)
+		}
+		return errDamaged
+	})
+	if cloned {
+		return check, nil
 	}
-	os.RemoveAll(data)
-	if gone != nil {
-		return errMissing
-	}
-	// When the template itself still reads well, the copy failed for another reason, such as a full disk.
-	if checksum, readError := copyFolder(source, ""); err != nil && readError == nil && checksum == string(recorded) {
-		return fmt.Errorf("Gobag could not copy its Postgres template to %s: %v\nCheck the free space there, then run Gobag again.", data, err)
-	}
-	return errDamaged
+	return check, check()
 }
 
 // keepTemplate saves a fresh data folder as the template and deletes the templates used longest
@@ -177,7 +205,8 @@ func keepTemplate(data, cache, name string) error {
 	if err := os.Mkdir(partial, 0o700); err != nil {
 		return err
 	}
-	checksum, err := cloneOrCopy(data, filepath.Join(partial, templateData))
+	read, _ := cloneOrCopy(data, filepath.Join(partial, templateData))
+	checksum, err := read()
 	if err == nil {
 		err = os.WriteFile(filepath.Join(partial, checksumName), []byte(checksum), 0o600)
 	}
@@ -207,26 +236,27 @@ func discard(cache, template string) {
 	os.RemoveAll(old)
 }
 
-// cloneOrCopy copies a folder and returns the checksum of its source. On macOS the folder is
-// cloned while the checksum is read, which takes no disk space. A clone keeps the permissions of
-// its source, so a template in a read-only cache is copied, as where cloning does not work.
-func cloneOrCopy(source, target string) (string, error) {
-	if runtime.GOOS != "darwin" || unix.Access(source, unix.W_OK) != nil {
-		return copyFolder(source, target)
-	}
-	cloned := make(chan error, 1)
-	go func() { cloned <- cloneFolder(source, target) }()
-	checksum, err := copyFolder(source, "")
-	if <-cloned != nil {
+// cloneOrCopy copies a folder. read returns the checksum of its source. On macOS the folder is cloned,
+// which takes no disk space. Its source is read afterwards, because the two slow each other down, and
+// read waits for that. A clone keeps the permissions of its source, so a template in a read-only
+// cache is copied, as where cloning does not work.
+func cloneOrCopy(source, target string) (read func() (string, error), cloned bool) {
+	if runtime.GOOS == "darwin" && unix.Access(source, unix.W_OK) == nil {
+		if cloneFolder(source, target) == nil {
+			read := sync.OnceValues(func() (string, error) { return copyFolder(source, "") })
+			go read()
+			return read, true
+		}
 		os.RemoveAll(target)
-		return copyFolder(source, target)
 	}
-	return checksum, err
+	checksum, err := copyFolder(source, target)
+	return func() (string, error) { return checksum, err }, false
 }
 
 // copyFolder copies a folder with several workers at once and returns the checksum of what it
-// read. Without a target it only reads, and checks the permissions too, for the sake of a clone. The template is about a thousand files, and one worker
-// alone spends most of the start opening and closing them. Folders are private to the user, as
+// read. Without a target it only reads, and checks the permissions too, for the sake of a clone.
+// The template is about a thousand files, and one worker alone spends most of the start opening and
+// closing them. More than four slow each other down on macOS. Folders are private to the user, as
 // Postgres demands of its data folder.
 func copyFolder(source, target string) (string, error) {
 	paths := make(chan string, 64)
@@ -235,7 +265,7 @@ func copyFolder(source, target string) (string, error) {
 	// file or folder that is missing, new or changed changes the sum.
 	var sum atomic.Uint64
 	var workers sync.WaitGroup
-	for range min(runtime.NumCPU(), 8) {
+	for range min(runtime.NumCPU(), 4) {
 		workers.Add(1)
 		go func() {
 			defer workers.Done()

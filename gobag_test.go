@@ -3,6 +3,7 @@ package main
 import (
 	"bufio"
 	"bytes"
+	"encoding/binary"
 	"fmt"
 	"io"
 	"net"
@@ -247,7 +248,9 @@ func TestWatcherKillsACommandThatIgnoresTheStop(t *testing.T) {
 	self, _ := os.Executable()
 	command := exec.Command(bundled, internalArgument, starterRole, self, "-test.run=^$")
 	command.Env = append(os.Environ(), "GOBAG_HELPER=stubborn", "GOBAG_HELPER_MARK="+mark)
-	command.ExtraFiles = []*os.File{writer}
+	settings, release, _ := os.Pipe()
+	command.ExtraFiles = []*os.File{writer, settings}
+	fmt.Fprintln(release, released)
 	for _, one := range []*exec.Cmd{watcher, command} {
 		if err := one.Start(); err != nil {
 			t.Fatal(err)
@@ -533,13 +536,6 @@ func TestServerThatDiesIsReported(t *testing.T) {
 
 	// run keeps the command's exit code.
 	command, servers, mark := startWaiting(t, temporary)
-	// A killed Postgres cannot give its shared memory back, so Gobag does.
-	status, _ := os.ReadFile(filepath.Join(entries(temporary, runFolderPrefix)[0], postgresData, "postmaster.pid"))
-	recorded := strings.Fields(strings.Split(string(status)+strings.Repeat("\n", 7), "\n")[6])
-	if len(recorded) != 2 {
-		t.Fatalf("Postgres recorded no shared memory:\n%s", status)
-	}
-	sharedMemory, _ := strconv.Atoi(recorded[1])
 	syscall.Kill(servers[0].pid, syscall.SIGKILL)
 	reported := within(5*time.Second, func() bool {
 		said, _ := os.ReadFile(mark + ".errors")
@@ -551,9 +547,6 @@ func TestServerThatDiesIsReported(t *testing.T) {
 		t.Errorf("run ended with exit code %d, want 7, and reported the end of Postgres: %v", code, reported)
 	}
 	expectNoLeftovers(t, temporary)
-	if _, err := unix.SysvShmCtl(sharedMemory, unix.IPC_STAT, &unix.SysvShmDesc{}); err == nil {
-		t.Errorf("the shared memory of the killed Postgres is still held")
-	}
 
 	// demo fails, although the server may have passed its check. Gobag is held still meanwhile, so
 	// that the demo cannot end first.
@@ -574,6 +567,148 @@ func TestServerThatDiesIsReported(t *testing.T) {
 		t.Errorf("demo ended with exit code %d and said:\n%s", code, table)
 	}
 	expectNoLeftovers(t, temporary)
+}
+
+// TestKilledPostgresLeavesNothing kills Postgres as the system does when memory runs out, while one
+// query holds shared memory and another would run on without its server. Gobag cleans up when it
+// lives, and its watcher when it is killed too.
+func TestKilledPostgresLeavesNothing(t *testing.T) {
+	for _, gobagToo := range []bool{false, true} {
+		temporary := temporaryFolder(t)
+		command, servers, mark := startWaiting(t, temporary)
+		data := filepath.Join(entries(temporary, runFolderPrefix)[0], postgresData)
+		status, _ := os.ReadFile(filepath.Join(data, "postmaster.pid"))
+		port, _ := strconv.Atoi(strings.Split(string(status), "\n")[3])
+		go postgres(port, "set debug_parallel_query = on; select pg_sleep(60)")
+		go postgres(port, "do $$ begin loop end loop; end $$")
+		var rows [][]string
+		if !within(10*time.Second, func() bool {
+			rows, _ = postgres(port, "select pid from pg_stat_activity where pid <> pg_backend_pid() and (backend_type = 'parallel worker' or state = 'active') order by query like 'do%'")
+			return len(rows) == 3
+		}) {
+			t.Fatalf("found the queries %v, want one with a parallel worker and one that never ends", rows)
+		}
+		left := memoryOf(t, data)
+		endless, _ := strconv.Atoi(rows[2][0])
+		syscall.Kill(servers[0].pid, syscall.SIGKILL)
+		for _, row := range rows[:2] {
+			pid, _ := strconv.Atoi(row[0])
+			syscall.Kill(pid, syscall.SIGKILL)
+		}
+		if gobagToo {
+			command.Process.Kill()
+		}
+		os.Remove(mark)
+		command.Wait()
+		expectNoLeftovers(t, temporary)
+		if still := left(); len(still) > 0 || syscall.Kill(endless, 0) == nil {
+			t.Errorf("with Gobag killed too: %v, the memory %v is still there, and a query still runs: %v", gobagToo, still, syscall.Kill(endless, 0) == nil)
+			syscall.Kill(endless, syscall.SIGKILL)
+		}
+	}
+}
+
+// TestInterruptedSetUpLeavesNothing stops Gobag, initdb and the Postgres that initdb runs with one
+// signal, as Ctrl-C and a closed terminal do, while that Postgres holds shared memory.
+func TestInterruptedSetUpLeavesNothing(t *testing.T) {
+	for _, signal := range []syscall.Signal{syscall.SIGTERM, syscall.SIGKILL} {
+		temporary := temporaryFolder(t)
+		command := gobag(temporary, []string{"HOME=" + t.TempDir()}, "run", "--", "true")
+		command.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+		if err := command.Start(); err != nil {
+			t.Fatal(err)
+		}
+		stopAtEnd(t, command)
+		data := func(name string) string {
+			return filepath.Join(append(entries(temporary, runFolderPrefix), "")[0], postgresData, name)
+		}
+		if !within(time.Minute, func() bool {
+			syscall.Kill(-command.Process.Pid, syscall.SIGSTOP)
+			status, _ := os.ReadFile(data("postmaster.pid"))
+			if _, err := os.Stat(data("base/1/1259")); err == nil && strings.Count(string(status), "\n") > 6 {
+				return true
+			}
+			syscall.Kill(-command.Process.Pid, syscall.SIGCONT)
+			return false
+		}) {
+			t.Fatal("the set-up did not start within a minute")
+		}
+		left := memoryOf(t, data(""))
+		syscall.Kill(-command.Process.Pid, signal)
+		syscall.Kill(-command.Process.Pid, syscall.SIGCONT)
+		command.Wait()
+		expectNoLeftovers(t, temporary)
+		if still := left(); len(still) > 0 {
+			t.Errorf("the memory %v is still there after %v", still, signal)
+		}
+	}
+}
+
+// memoryOf looks up what a running Postgres holds outside its processes and returns a function that
+// lists what of it is still there: the segment named in its record, the objects that this segment
+// leads to, and on macOS its semaphores.
+func memoryOf(t *testing.T, data string) func() []string {
+	t.Helper()
+	status, _ := os.ReadFile(filepath.Join(data, "postmaster.pid"))
+	var key, segment int
+	fmt.Sscan(strings.Split(string(status), "\n")[6], &key, &segment)
+	header, err := unix.SysvShmAttach(segment, 0, unix.SHM_RDONLY)
+	if err != nil {
+		t.Fatal(err)
+	}
+	objects := []uint32{binary.LittleEndian.Uint32(header[24:])}
+	unix.SysvShmDetach(header)
+	control := sharedObject(objects[0])
+	if len(control) < 16 {
+		t.Fatal("Postgres has no list of its shared memory")
+	}
+	for item := range int(binary.LittleEndian.Uint32(control[4:])) {
+		handle, users := binary.LittleEndian.Uint32(control[16+40*item:]), binary.LittleEndian.Uint32(control[20+40*item:])
+		// An odd handle stands for a part of the memory that all of Postgres shares.
+		if users > 0 && handle%2 == 0 {
+			objects = append(objects, handle)
+		}
+	}
+	folder, _ := os.Stat(data)
+	semaphores := uint32(folder.Sys().(*syscall.Stat_t).Ino) + 1
+	left := func() []string {
+		var found []string
+		if _, err := unix.SysvShmCtl(segment, unix.IPC_STAT, &unix.SysvShmDesc{}); err == nil {
+			found = append(found, fmt.Sprint("segment ", segment))
+		}
+		for _, handle := range objects {
+			if sharedObject(handle) != nil {
+				found = append(found, fmt.Sprint("object ", handle))
+			}
+		}
+		if runtime.GOOS == "darwin" {
+			if _, _, err := syscall.Syscall(255, uintptr(semaphores), 0, 0); err == 0 { // semget
+				found = append(found, fmt.Sprint("semaphores ", semaphores))
+			}
+		}
+		return found
+	}
+	if found := left(); len(found) < map[string]int{"linux": 2, "darwin": 3}[runtime.GOOS] {
+		t.Fatalf("found only %v of the memory of a running Postgres", found)
+	}
+	return left
+}
+
+// sharedObject reads one of Postgres's shared memory objects, or returns nil when there is none.
+func sharedObject(handle uint32) []byte {
+	name := "/PostgreSQL." + strconv.FormatUint(uint64(handle), 10)
+	if runtime.GOOS == "linux" {
+		content, _ := os.ReadFile("/dev/shm" + name)
+		return content
+	}
+	path, _ := syscall.BytePtrFromString(name)
+	file, _, err := syscall.Syscall(266, uintptr(unsafe.Pointer(path)), syscall.O_RDONLY, 0) // shm_open
+	if err != 0 {
+		return nil
+	}
+	defer syscall.Close(int(file))
+	content, _ := syscall.Mmap(int(file), 0, os.Getpagesize(), syscall.PROT_READ, syscall.MAP_SHARED)
+	return content
 }
 
 // runQuietly runs a command that does nothing and returns what Gobag said.
@@ -951,11 +1086,19 @@ func postgresChecks(port int) int {
 		{"index", "set enable_seqscan = off; explain select id from people where email = 'person250@example.com'", "Index"},
 		{"collation", "select string_agg(word, ' ' order by word) from (values ('b'), ('B'), ('a'), ('A')) as words(word)", "a A b B"},
 		{"punctuation", "select string_agg(word, ' ' order by word) from (values ('queue_aaa'), ('queue2'), ('queue-b')) as words(word)", "queue2 queue_aaa queue-b"},
+		{"symbols", "select string_agg(word, ' ' order by word) from (values ('a+32@ab.org'), ('a.106@high.com'), ('job+60@my.dev'), ('job59@order.com')) as words(word)",
+			"a.106@high.com a+32@ab.org job59@order.com job+60@my.dev"},
+		{"databases", "select count(distinct datlocale) || ' ' || min(datlocale) from pg_database where datname in ('postgres', 'template0', 'template1', 'made')",
+			"1 @colAlternate=shifted;kv=symbol"},
 		{"case", "select lower('ÉCOLE')", "école"},
 		{"xml", "select xpath('/a/text()', '<a>gobag</a>'::xml)::text", "{gobag}"},
 		{"client encoding", "set client_encoding = 'LATIN1'; select 'é'", "\xe9"},
 	}
 	failed := 0
+	if _, err := postgres(port, "create database made"); err != nil {
+		fmt.Printf("create database: %v\n", err)
+		failed++
+	}
 	for _, check := range checks {
 		rows, err := postgres(port, check.sql)
 		if err == nil && (len(rows) == 0 || !strings.Contains(rows[0][0], check.want)) {
@@ -965,6 +1108,25 @@ func postgresChecks(port int) int {
 			fmt.Printf("%s: %v\n", check.name, err)
 			failed++
 		}
+	}
+
+	// A connection that makes ICU read a language tag takes several times as long as one that does
+	// not. The fastest of many tells the two apart on a busy computer too.
+	postgres(port, "create collation tag (provider = icu, locale = 'und-u-ka-shifted-kv-symbol')")
+	fastest := [2]time.Duration{time.Minute, time.Minute}
+	for range 30 {
+		for index, sql := range []string{"select 'a' < 'b'", "select 'a' < 'b' collate tag"} {
+			began := time.Now()
+			if _, err := postgres(port, sql); err != nil {
+				fmt.Printf("%s: %v\n", sql, err)
+				failed++
+			}
+			fastest[index] = min(fastest[index], time.Since(began))
+		}
+	}
+	if fastest[0]*2 > fastest[1] {
+		fmt.Printf("a new connection takes %v, and %v with a language tag\n", fastest[0], fastest[1])
+		failed++
 	}
 
 	// Every client encoding loads its conversion library, and every extension left in the
