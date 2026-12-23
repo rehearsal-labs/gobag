@@ -30,6 +30,20 @@ case $name in
     AWS_ACCESS_KEY_ID=$JUDGE_ACCESS_KEY AWS_SECRET_ACCESS_KEY=$JUDGE_SECRET_KEY \
       nohup ./weed mini -dir="$folder/data" -ip=127.0.0.1 -ip.bind=127.0.0.1 -s3.port=9000 > server.log 2>&1 &
     ;;
+  aws-emulator)
+    curl -sfL --retry 3 -o archive https://downloads.aws.com/aws-emulator/packages/aws-emulator/LTS/aws-emulator_1.0.1371-1_amd64.deb
+    sha256sum archive
+    cp archive emulator.deb
+    sudo apt-get install -qq -y socat ./emulator.deb > /dev/null
+    HOME=$folder nohup aws-emulator --telemetry off > server.log 2>&1 &
+    # It speaks HTTPS with a certificate of its own, and the judge speaks HTTP to it.
+    nohup socat TCP-LISTEN:9000,bind=127.0.0.1,fork,reuseaddr,backlog=256 OPENSSL:127.0.0.1:9297,verify=0 > /dev/null 2>&1 &
+    credentials=.aws/emulator/9297/emulator_credentials
+    for _ in $(seq 60); do [ -s $credentials ] && break; sleep 0.5; done
+    JUDGE_ACCESS_KEY=$(sed -n 's/^aws_access_key_id *= *//p' $credentials)
+    JUDGE_SECRET_KEY=$(sed -n 's/^aws_secret_access_key *= *//p' $credentials)
+    printf 'JUDGE_ACCESS_KEY=%s\nJUDGE_SECRET_KEY=%s\n' "$JUDGE_ACCESS_KEY" "$JUDGE_SECRET_KEY" > keys
+    ;;
   *)
     echo "unknown server $name" >&2
     exit 2

@@ -4,11 +4,10 @@ The two places where Gobag's own server departs from AWS on purpose. Applied aft
    presigned address is checked for every key. The three tests below use an unknown key, so they expect success here.
    test_list_buckets_bad_auth stays as it is: it uses the known key with a wrong secret, which is refused.
 2. ACL headers on a write are accepted, stored and returned, while a new AWS bucket refuses them. The suite already
-   expects them to be accepted, so no test changes. In the replay, the records with AWS's refusal are left out for this
-   reason; replay.txt marks them "exception".
+   expects them to be accepted, so no test changes, and no record of the replay holds the refusal.
 
 diff --git a/s3tests/functional/test_s3.py b/s3tests/functional/test_s3.py
-index 1bdbe50..19af50c 100644
+index d733b5a..c48c55f 100644
 --- a/s3tests/functional/test_s3.py
 +++ b/s3tests/functional/test_s3.py
 @@ -2065,7 +2065,8 @@ def test_post_object_authenticated_request_bad_access_key():

@@ -1,6 +1,7 @@
 # Objects: 171 counted tests of 198. Buckets, objects, listings, ranges, conditional reads and copies.
 # name | status | reason | evidence
 # A name alone is a counted test that runs as the suite ships it. "record" is an answer LocalStack recorded from AWS.
+# aws-emulator-evaluation-suite holds exchanges with AWS that AWS published.
 
 test_100_continue_error_retry
 test_atomic_dual_write_1mb

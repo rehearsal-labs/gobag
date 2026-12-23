@@ -14,5 +14,6 @@ python-dateutil==4.0.0
 pytz==2026.6
 
 # For the tests of LocalStack
+awscrt==0.38.3
 localstack-snapshot==0.4.1
 xmltodict==1.1.1

@@ -183,8 +183,13 @@ def pytest_collectstart(collector):
 
 
 def pytest_collection_modifyitems(items):
-    # The variants with an address for each bucket need a domain name.
-    items[:] = [item for item in items if not getattr(item, 'callspec', SimpleNamespace(params={})).params.get('use_virtual_address')]
+    # Two kinds of variants say nothing about a server: those with an address for each bucket need a domain name, and
+    # those with verify_signature=False test a setting of LocalStack.
+    def judged(item):
+        values = item.callspec.params if hasattr(item, 'callspec') else {}
+        return not values.get('use_virtual_address') and values.get('verify_signature') is not False
+
+    items[:] = [item for item in items if judged(item)]
     for item in items:
         # LocalStack skips the tests where it is known to differ from AWS. Another server may be better.
         for node in item.listchain():
@@ -203,15 +208,53 @@ def allow_bucket_acl(s3_bucket):
                 raise
 
 
-def differences(aws, server, path=''):
-    if isinstance(aws, dict) and isinstance(server, dict):
-        for name in sorted(aws.keys() | server.keys()):
-            yield from differences(aws.get(name, 'nothing'), server.get(name, 'nothing'), f'{path}.{name}')
-    elif isinstance(aws, list) and isinstance(server, list) and len(aws) == len(server):
-        for place, pair in enumerate(zip(aws, server)):
-            yield from differences(*pair, f'{path}[{place}]')
-    elif aws != server:
-        yield f'{path}: AWS {json.dumps(aws)}, server {json.dumps(server)}'
+# A record has a name such as <version-id:2> in place of a value that is new in every run.
+NAME = re.compile(r'<[\w-]+:\d+>')
+# AWS returns this since April 2026, after the records were made.
+NEWER = {'BlockedEncryptionTypes'}
+# These belong to the connection and not to S3.
+OF_THE_CONNECTION = {'connection', 'content-length', 'date', 'keep-alive', 'server', 'transfer-encoding'}
+
+
+class Differences:
+    """Compares two answers field by field."""
+
+    def __init__(self):
+        self.same_name = {}
+
+    def between(self, aws, server, path):
+        if isinstance(aws, dict) and isinstance(server, dict):
+            if {'x-amz-id-2', 'x-amz-request-id'} & {name.lower() for name in aws}:
+                aws, server = self.headers(aws, server)
+            for name in sorted(aws.keys() | server.keys() - NEWER):
+                yield from self.between(aws.get(name, 'nothing'), server.get(name, 'nothing'), f'{path}.{name}')
+        elif isinstance(aws, list) and isinstance(server, list) and len(aws) == len(server):
+            if path.endswith(('.Deleted', '.Errors')):
+                # DeleteObjects answers in any order.
+                aws, server = (sorted(rows, key=json.dumps) for rows in (aws, server))
+            for place, pair in enumerate(zip(aws, server)):
+                yield from self.between(*pair, f'{path}[{place}]')
+        elif aws != server and not self.renamed(aws, server):
+            yield f'{path}: AWS {json.dumps(aws)}, server {json.dumps(server)}'
+
+    def headers(self, aws, server):
+        """Headers have names in any case, and a server may send more of them than AWS as long as they are not S3's."""
+        aws, server = ({name.lower(): value for name, value in headers.items()} for headers in (aws, server))
+        for name in OF_THE_CONNECTION - (aws.keys() & server.keys()):
+            aws.pop(name, None), server.pop(name, None)
+        if 'vary' in aws and 'vary' in server:
+            listed, sent = ({name.strip().lower() for name in headers['vary'].split(',')} for headers in (aws, server))
+            if listed <= sent:
+                server['vary'] = aws['vary']
+        return aws, {name: value for name, value in server.items() if name in aws or name.startswith(('x-amz-', 'access-control-'))}
+
+    def renamed(self, aws, server):
+        """The numbers in the names count from the first answer, so they shift when a field is missing. What matters is
+        that the same value has the same name everywhere."""
+        if not (isinstance(aws, str) and isinstance(server, str)) or NAME.sub('', aws) != NAME.sub('', server):
+            return False
+        pairs = list(zip(NAME.findall(aws), NAME.findall(server), strict=True))
+        return bool(pairs) and all(self.same_name.setdefault(('aws', a), b) == b and self.same_name.setdefault(('server', b), a) == a for a, b in pairs)
 
 
 class ErrorTextDiffers(AssertionError):
@@ -225,7 +268,8 @@ def compare(session, verify=True, skipped=None):
     """Compares whole answers. LocalStack skips the fields where it differs from AWS itself; here they count."""
     session.skip_verification_paths = []
     server = session._transform(session.observed_state)
-    found = [line for name in session.called_keys for line in differences(session.recorded_state[name], server[name], name)]
+    differences = Differences()
+    found = [line for name in session.called_keys for line in differences.between(session.recorded_state[name], server[name], name)]
     # What a program acts on comes first.
     found.sort(key=lambda line: bool(ERROR_TEXT.search(line)))
     if found:
@@ -270,7 +314,12 @@ def secondary_region_name():
 
 @pytest.fixture
 def account_id():
-    return '123456789012'
+    return os.environ.get('JUDGE_ACCOUNT_ID', '123456789012')
+
+
+@pytest.fixture
+def secondary_account_id():
+    return '210987654321'
 
 
 @pytest.fixture

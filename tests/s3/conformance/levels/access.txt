@@ -1,6 +1,7 @@
 # Access: 79 counted tests of 122. ACLs, policies, public access and several accounts. No target: run it to see the answers, not to pass it.
 # name | status | reason | evidence
 # A name alone is a counted test that runs as the suite ships it. "record" is an answer LocalStack recorded from AWS.
+# aws-emulator-evaluation-suite holds exchanges with AWS that AWS published.
 
 test_100_continue
 test_access_bucket_private_object_private

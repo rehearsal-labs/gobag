@@ -232,7 +232,8 @@ def main():
     options.work.mkdir(parents=True, exist_ok=True)
     for log in options.work.glob('*.log'):
         log.unlink()
-    environment = {'JUDGE_ENDPOINT': options.endpoint, 'JUDGE_ACCESS_KEY': options.access_key, 'JUDGE_SECRET_KEY': options.secret_key}
+    environment = {name: value for name, value in os.environ.items() if name.startswith('JUDGE_')}
+    environment |= {'JUDGE_ENDPOINT': options.endpoint, 'JUDGE_ACCESS_KEY': options.access_key, 'JUDGE_SECRET_KEY': options.secret_key}
     started = time.monotonic()
     results = []
     if 'ceph' in options.suites:

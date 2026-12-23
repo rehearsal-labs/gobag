@@ -1,9 +1,9 @@
 Changes to ceph/s3-tests at 5b3987116eca0b4b8fa57d6b10f3db57bab196b6, where AWS is known to answer differently
 or where the set-up of a test does not work on a new AWS bucket.
-The reason and the evidence for each test are in levels/objects.txt and levels/application.txt, status "corrected".
+The reason and the evidence for each test are in the files of levels/, status "corrected".
 
 diff --git a/s3tests/functional/test_s3.py b/s3tests/functional/test_s3.py
-index 2ee91b3..1bdbe50 100644
+index 2ee91b3..d733b5a 100644
 --- a/s3tests/functional/test_s3.py
 +++ b/s3tests/functional/test_s3.py
 @@ -5,6 +5,7 @@ from botocore.exceptions import ClientError
@@ -242,7 +242,98 @@ index 2ee91b3..1bdbe50 100644
  
      _verify_atomic_key_data(bucket_name, key_name, file_size, 'A')
  
-@@ -14977,7 +14981,7 @@ def test_object_checksum_sha256():
+@@ -12078,7 +12082,7 @@ def test_put_excess_tags():
+     e = assert_raises(ClientError, client.put_object_tagging, Bucket=bucket_name, Key=key, Tagging=input_tagset)
+     status, error_code = _get_status_and_error_code(e.response)
+     assert status == 400
+-    assert error_code == 'InvalidTag'
++    assert error_code == 'BadRequest'
+ 
+     response = client.get_object_tagging(Bucket=bucket_name, Key=key)
+     assert len(response['TagSet']) == 0
+@@ -13389,7 +13393,7 @@ def test_object_lock_put_obj_lock_invalid_days():
+     e = assert_raises(ClientError, client.put_object_lock_configuration, Bucket=bucket_name, ObjectLockConfiguration=conf)
+     status, error_code = _get_status_and_error_code(e.response)
+     assert status == 400
+-    assert error_code == 'InvalidRetentionPeriod'
++    assert error_code == 'InvalidArgument'
+ 
+ 
+ @pytest.mark.fails_on_dbstore
+@@ -13407,7 +13411,7 @@ def test_object_lock_put_obj_lock_invalid_years():
+     e = assert_raises(ClientError, client.put_object_lock_configuration, Bucket=bucket_name, ObjectLockConfiguration=conf)
+     status, error_code = _get_status_and_error_code(e.response)
+     assert status == 400
+-    assert error_code == 'InvalidRetentionPeriod'
++    assert error_code == 'InvalidArgument'
+ 
+ 
+ @pytest.mark.fails_on_dbstore
+@@ -14546,13 +14550,8 @@ def test_get_bucket_encryption_s3():
+     bucket_name = get_new_bucket()
+     client = get_client()
+ 
+-    response_code = ""
+-    try:
+-        client.get_bucket_encryption(Bucket=bucket_name)
+-    except ClientError as e:
+-        response_code = e.response['Error']['Code']
+-
+-    assert response_code == 'ServerSideEncryptionConfigurationNotFoundError'
++    response = client.get_bucket_encryption(Bucket=bucket_name)
++    assert response['ServerSideEncryptionConfiguration']['Rules'][0]['ApplyServerSideEncryptionByDefault'] == {'SSEAlgorithm': 'AES256'}
+ 
+     _put_bucket_encryption_s3(client, bucket_name)
+ 
+@@ -14569,13 +14568,8 @@ def test_get_bucket_encryption_kms():
+     bucket_name = get_new_bucket()
+     client = get_client()
+ 
+-    response_code = ""
+-    try:
+-        client.get_bucket_encryption(Bucket=bucket_name)
+-    except ClientError as e:
+-        response_code = e.response['Error']['Code']
+-
+-    assert response_code == 'ServerSideEncryptionConfigurationNotFoundError'
++    response = client.get_bucket_encryption(Bucket=bucket_name)
++    assert response['ServerSideEncryptionConfiguration']['Rules'][0]['ApplyServerSideEncryptionByDefault'] == {'SSEAlgorithm': 'AES256'}
+ 
+     _put_bucket_encryption_kms(client, bucket_name)
+ 
+@@ -14598,13 +14592,8 @@ def test_delete_bucket_encryption_s3():
+     response = client.delete_bucket_encryption(Bucket=bucket_name)
+     assert response['ResponseMetadata']['HTTPStatusCode'] == 204
+ 
+-    response_code = ""
+-    try:
+-        client.get_bucket_encryption(Bucket=bucket_name)
+-    except ClientError as e:
+-        response_code = e.response['Error']['Code']
+-
+-    assert response_code == 'ServerSideEncryptionConfigurationNotFoundError'
++    response = client.get_bucket_encryption(Bucket=bucket_name)
++    assert response['ServerSideEncryptionConfiguration']['Rules'][0]['ApplyServerSideEncryptionByDefault'] == {'SSEAlgorithm': 'AES256'}
+ 
+ 
+ @pytest.mark.encryption
+@@ -14620,13 +14609,8 @@ def test_delete_bucket_encryption_kms():
+     response = client.delete_bucket_encryption(Bucket=bucket_name)
+     assert response['ResponseMetadata']['HTTPStatusCode'] == 204
+ 
+-    response_code = ""
+-    try:
+-        client.get_bucket_encryption(Bucket=bucket_name)
+-    except ClientError as e:
+-        response_code = e.response['Error']['Code']
+-
+-    assert response_code == 'ServerSideEncryptionConfigurationNotFoundError'
++    response = client.get_bucket_encryption(Bucket=bucket_name)
++    assert response['ServerSideEncryptionConfiguration']['Rules'][0]['ApplyServerSideEncryptionByDefault'] == {'SSEAlgorithm': 'AES256'}
+ 
+ def _test_sse_s3_default_upload(file_size):
+     """
+@@ -14977,7 +14961,7 @@ def test_object_checksum_sha256():
      e = assert_raises(ClientError, client.put_object, Bucket=bucket, Key=key, Body=body, ChecksumAlgorithm='SHA256', ChecksumSHA256='bad')
      status, error_code = _get_status_and_error_code(e.response)
      assert status == 400
@@ -251,7 +342,7 @@ index 2ee91b3..1bdbe50 100644
  
  @pytest.mark.checksum
  def test_object_checksum_crc64nvme():
-@@ -14999,7 +15003,7 @@ def test_object_checksum_crc64nvme():
+@@ -14999,7 +14983,7 @@ def test_object_checksum_crc64nvme():
      e = assert_raises(ClientError, client.put_object, Bucket=bucket, Key=key, Body=body, ChecksumAlgorithm='CRC64NVME', ChecksumCRC64NVME='bad')
      status, error_code = _get_status_and_error_code(e.response)
      assert status == 400
@@ -260,7 +351,7 @@ index 2ee91b3..1bdbe50 100644
  
  @pytest.mark.checksum
  @pytest.mark.fails_on_dbstore
-@@ -15017,8 +15021,8 @@ def test_multipart_checksum_sha256():
+@@ -15017,8 +15001,8 @@ def test_multipart_checksum_sha256():
      part_sha256sum = 'arcu6553sHVAiX4MjW0j7I7vD4w6R+Gz9Ok0Q9lTa+0='
      response = client.upload_part(UploadId=upload_id, Bucket=bucket, Key=key, PartNumber=1, Body=body, ChecksumAlgorithm='SHA256', ChecksumSHA256=part_sha256sum)
  
@@ -271,7 +362,7 @@ index 2ee91b3..1bdbe50 100644
          {'ETag': response['ETag'].strip('"'), 'ChecksumSHA256': response['ChecksumSHA256'], 'PartNumber': 1}]})
      status, error_code = _get_status_and_error_code(e.response)
      assert status == 400
-@@ -15041,11 +15045,11 @@ def test_multipart_checksum_sha256():
+@@ -15041,11 +15025,11 @@ def test_multipart_checksum_sha256():
      response = client.upload_part(UploadId=upload_id, Bucket=bucket, Key=key, PartNumber=1, Body=body, ChecksumAlgorithm='SHA256', ChecksumSHA256=part_sha256sum)
  
      # should reject the missing part checksum
@@ -285,7 +376,7 @@ index 2ee91b3..1bdbe50 100644
  
      key = "mymultipart3"
      response = client.create_multipart_upload(Bucket=bucket, Key=key, ChecksumAlgorithm='SHA256')
-@@ -19057,6 +19061,8 @@ def test_get_multipart_checksum_object_attributes():
+@@ -19057,6 +19041,8 @@ def test_get_multipart_checksum_object_attributes():
      (upload_id, data, parts, checksums) = \
      _multipart_upload_checksum(bucket_name=bucket_name, key=key, size=objlen,
                                 content_type=content_type, metadata=key_metadata)
@@ -294,7 +385,7 @@ index 2ee91b3..1bdbe50 100644
      response = client.complete_multipart_upload(Bucket=bucket_name, Key=key,
                                                  UploadId=upload_id,
                                                  MultipartUpload={'Parts': parts})
-@@ -19109,19 +19115,10 @@ def test_get_multipart_object_attributes():
+@@ -19109,19 +19095,10 @@ def test_get_multipart_object_attributes():
      # check overall object
      nparts = len(parts)
      assert response['ObjectSize'] == objlen
@@ -315,7 +406,7 @@ index 2ee91b3..1bdbe50 100644
  @pytest.mark.fails_on_dbstore
  def test_get_paginated_multipart_object_attributes():
      bucket_name = get_new_bucket()
-@@ -19131,7 +19128,9 @@ def test_get_paginated_multipart_object_attributes():
+@@ -19131,7 +19108,9 @@ def test_get_paginated_multipart_object_attributes():
      part_size = 5*1024*1024
      objlen = 30*1024*1024
  
@@ -326,7 +417,7 @@ index 2ee91b3..1bdbe50 100644
      response = client.complete_multipart_upload(Bucket=bucket_name, Key=key,
                                                  UploadId=upload_id,
                                                  MultipartUpload={'Parts': parts})
-@@ -19158,7 +19157,7 @@ def test_get_paginated_multipart_object_attributes():
+@@ -19158,7 +19137,7 @@ def test_get_paginated_multipart_object_attributes():
      obj_part = response['ObjectParts']['Parts'][0]
      assert obj_part['PartNumber'] == 4
      assert obj_part['Size'] == part_size
@@ -335,7 +426,7 @@ index 2ee91b3..1bdbe50 100644
  
      request_attributes = ['ETag', 'Checksum', 'ObjectParts', 'StorageClass', 'ObjectSize']
      response = client.get_object_attributes(Bucket=bucket_name, Key=key,
-@@ -19180,7 +19179,7 @@ def test_get_paginated_multipart_object_attributes():
+@@ -19180,7 +19159,7 @@ def test_get_paginated_multipart_object_attributes():
      for obj_part in response['ObjectParts']['Parts']:
          assert obj_part['PartNumber'] == partno
          assert obj_part['Size'] == part_size
@@ -344,7 +435,7 @@ index 2ee91b3..1bdbe50 100644
          partno += 1
  
  @pytest.mark.fails_on_dbstore
-@@ -19206,16 +19205,10 @@ def test_get_single_multipart_object_attributes():
+@@ -19206,16 +19185,10 @@ def test_get_single_multipart_object_attributes():
                                              ObjectAttributes=request_attributes)
  
      assert response['ObjectSize'] == total_size
@@ -362,7 +453,7 @@ index 2ee91b3..1bdbe50 100644
  def test_get_checksum_object_attributes():
      bucket_name = get_new_bucket()
      client = get_client()
-@@ -19477,22 +19470,20 @@ def test_put_object_if_match():
+@@ -19477,22 +19450,20 @@ def test_put_object_if_match():
      e = assert_raises(ClientError, client.put_object, Bucket=bucket, Key=key, IfNoneMatch='*')
      assert (412, 'PreconditionFailed') == _get_status_and_error_code(e.response)
      e = assert_raises(ClientError, client.put_object, Bucket=bucket, Key=key, IfNoneMatch=etag)
@@ -390,7 +481,7 @@ index 2ee91b3..1bdbe50 100644
      assert 200 == response['ResponseMetadata']['HTTPStatusCode']
      e = assert_raises(ClientError, client.put_object, Bucket=bucket, Key=key, IfMatch='badetag')
      assert (412, 'PreconditionFailed') == _get_status_and_error_code(e.response)
-@@ -19538,24 +19529,18 @@ def test_multipart_put_object_if_match():
+@@ -19538,24 +19509,18 @@ def test_multipart_put_object_if_match():
      etag = response['ETag']
  
      failing_conditional_multipart_upload((412, 'PreconditionFailed'), client, bucket, key, IfNoneMatch='*')
@@ -418,7 +509,7 @@ index 2ee91b3..1bdbe50 100644
      etag = response['ETag']
      assert 200 == response['ResponseMetadata']['HTTPStatusCode']
      failing_conditional_multipart_upload((412, 'PreconditionFailed'), client, bucket, key, IfMatch='badetag')
-@@ -19581,13 +19566,12 @@ def test_put_current_object_if_none_match():
+@@ -19581,13 +19546,12 @@ def test_put_current_object_if_none_match():
      e = assert_raises(ClientError, client.put_object, Bucket=bucket, Key=key, IfNoneMatch='*')
      assert (412, 'PreconditionFailed') == _get_status_and_error_code(e.response)
      e = assert_raises(ClientError, client.put_object, Bucket=bucket, Key=key, IfNoneMatch=etag2)
@@ -437,7 +528,7 @@ index 2ee91b3..1bdbe50 100644
  
      client.delete_object(Bucket=bucket, Key=key)
  
-@@ -19608,13 +19592,10 @@ def test_multipart_put_current_object_if_none_match():
+@@ -19608,13 +19572,10 @@ def test_multipart_put_current_object_if_none_match():
      etag2 = response['ETag']
  
      failing_conditional_multipart_upload((412, 'PreconditionFailed'), client, bucket, key, IfNoneMatch='*')
@@ -454,7 +545,7 @@ index 2ee91b3..1bdbe50 100644
  
      client.delete_object(Bucket=bucket, Key=key)
  
-@@ -19627,18 +19608,17 @@ def test_put_current_object_if_match():
+@@ -19627,18 +19588,17 @@ def test_put_current_object_if_match():
      key = 'obj'
      data1 = 'data1'
      data2 = 'data2'
@@ -476,7 +567,7 @@ index 2ee91b3..1bdbe50 100644
      assert 200 == response['ResponseMetadata']['HTTPStatusCode']
      etag2 = response['ETag']
  
-@@ -19658,16 +19638,14 @@ def test_multipart_put_current_object_if_match():
+@@ -19658,16 +19618,14 @@ def test_multipart_put_current_object_if_match():
      key = 'obj'
      data1 = 'data1'
      data2 = 'data2'
@@ -495,7 +586,7 @@ index 2ee91b3..1bdbe50 100644
      assert 200 == response['ResponseMetadata']['HTTPStatusCode']
      etag2 = response['ETag']
  
-@@ -19689,7 +19667,7 @@ def test_put_object_current_if_match():
+@@ -19689,7 +19647,7 @@ def test_put_object_current_if_match():
      e = assert_raises(ClientError, client.put_object, Bucket=bucket, Key=key, IfNoneMatch='*')
      assert (412, 'PreconditionFailed') == _get_status_and_error_code(e.response)
      e = assert_raises(ClientError, client.put_object, Bucket=bucket, Key=key, IfNoneMatch=etag)
@@ -504,7 +595,7 @@ index 2ee91b3..1bdbe50 100644
  
      client.put_object(Bucket=bucket, Key=key, IfMatch=etag)
  
-@@ -19697,11 +19675,11 @@ def test_put_object_current_if_match():
+@@ -19697,11 +19655,11 @@ def test_put_object_current_if_match():
      assert response['DeleteMarker']
  
      e = assert_raises(ClientError, client.put_object, Bucket=bucket, Key=key, IfMatch='*')

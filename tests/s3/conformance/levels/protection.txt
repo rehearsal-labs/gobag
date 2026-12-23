@@ -1,6 +1,7 @@
 # Protection: 152 counted tests of 160. Object lock, lifecycle settings and encryption. Gobag has no target for the whole list; protection-step2.txt holds its second step.
 # name | status | reason | evidence
 # A name alone is a counted test that runs as the suite ships it. "record" is an answer LocalStack recorded from AWS.
+# aws-emulator-evaluation-suite holds exchanges with AWS that AWS published.
 
 test_copy_enc[sse-c-sse-c-STANDARD-STANDARD-1024]
 test_copy_enc[sse-c-sse-c-STANDARD-STANDARD-1048576]
@@ -44,8 +45,6 @@ test_copy_part_enc[sse-kms-sse-kms-STANDARD-STANDARD-8388608]
 test_copy_part_enc[sse-kms-sse-s3-STANDARD-STANDARD-8388608]
 test_copy_part_enc[sse-s3-sse-kms-STANDARD-STANDARD-8388608]
 test_copy_part_enc[sse-s3-sse-s3-STANDARD-STANDARD-8388608]
-test_delete_bucket_encryption_kms
-test_delete_bucket_encryption_s3
 test_encrypted_transfer_13b
 test_encrypted_transfer_1MB
 test_encrypted_transfer_1b
@@ -63,8 +62,6 @@ test_encryption_sse_c_no_md5
 test_encryption_sse_c_post_object_authenticated_request
 test_encryption_sse_c_present
 test_encryption_sse_c_unaligned_multipart_upload
-test_get_bucket_encryption_kms
-test_get_bucket_encryption_s3
 test_get_sse_c_encrypted_object_attributes
 test_lifecycle_delete
 test_lifecycle_get
@@ -105,10 +102,8 @@ test_object_lock_put_legal_hold_invalid_status
 test_object_lock_put_obj_lock
 test_object_lock_put_obj_lock_enable_after_create
 test_object_lock_put_obj_lock_invalid_bucket
-test_object_lock_put_obj_lock_invalid_days | as shipped | Contested: the AWS emulator answers InvalidArgument. No recorded answer | https://github.com/aws/aws-emulator/blob/0749643a68213452e09456587d4a6a9fd9b6812c/services/service-com-amazonaws-s3-amazons3/src/ops/put_object_lock_configuration.rs#L390
 test_object_lock_put_obj_lock_invalid_mode
 test_object_lock_put_obj_lock_invalid_status
-test_object_lock_put_obj_lock_invalid_years | as shipped | Contested: the AWS emulator answers InvalidArgument. No recorded answer | https://github.com/aws/aws-emulator/blob/0749643a68213452e09456587d4a6a9fd9b6812c/services/service-com-amazonaws-s3-amazons3/src/ops/put_object_lock_configuration.rs#L390
 test_object_lock_put_obj_lock_with_days_and_years
 test_object_lock_put_obj_retention
 test_object_lock_put_obj_retention_increase_period
@@ -154,6 +149,13 @@ test_sse_s3_encrypted_upload_1b
 test_sse_s3_encrypted_upload_1kb
 test_sse_s3_encrypted_upload_1mb
 test_sse_s3_encrypted_upload_8mb
+
+test_delete_bucket_encryption_kms | corrected | A bucket without a setting of its own is encrypted with AES256, so there is no "not found" answer | record TestS3BucketEncryption::test_s3_default_bucket_encryption, https://github.com/aws/aws-emulator-evaluation-suite/blob/f50b34c641b6bf6672ece25e44e6ac269475d276/wire/s3/bucket-encryption-aes256-explicit-bucket-key-off-then-on-objects-and-delete-to-default.json
+test_delete_bucket_encryption_s3 | corrected | A bucket without a setting of its own is encrypted with AES256, so there is no "not found" answer | record TestS3BucketEncryption::test_s3_default_bucket_encryption, https://github.com/aws/aws-emulator-evaluation-suite/blob/f50b34c641b6bf6672ece25e44e6ac269475d276/wire/s3/bucket-encryption-aes256-explicit-bucket-key-off-then-on-objects-and-delete-to-default.json
+test_get_bucket_encryption_kms | corrected | A bucket without a setting of its own is encrypted with AES256, so there is no "not found" answer | record TestS3BucketEncryption::test_s3_default_bucket_encryption, https://github.com/aws/aws-emulator-evaluation-suite/blob/f50b34c641b6bf6672ece25e44e6ac269475d276/wire/s3/bucket-encryption-aes256-explicit-bucket-key-off-then-on-objects-and-delete-to-default.json
+test_get_bucket_encryption_s3 | corrected | A bucket without a setting of its own is encrypted with AES256, so there is no "not found" answer | record TestS3BucketEncryption::test_s3_default_bucket_encryption, https://github.com/aws/aws-emulator-evaluation-suite/blob/f50b34c641b6bf6672ece25e44e6ac269475d276/wire/s3/bucket-encryption-aes256-explicit-bucket-key-off-then-on-objects-and-delete-to-default.json
+test_object_lock_put_obj_lock_invalid_days | corrected | A period of zero or less answers InvalidArgument | https://github.com/aws/aws-emulator-evaluation-suite/blob/f50b34c641b6bf6672ece25e44e6ac269475d276/wire/s3/object-lock-date-forms-and-default-retention-values.json
+test_object_lock_put_obj_lock_invalid_years | corrected | A period of zero or less answers InvalidArgument | https://github.com/aws/aws-emulator-evaluation-suite/blob/f50b34c641b6bf6672ece25e44e6ac269475d276/wire/s3/object-lock-mode-and-date-header-pairs.json
 
 test_copy_part_enc[sse-c-sse-c-STANDARD-STANDARD-8388608] | unjudged | The suite expects something else than AWS answers. No correction is written, because Gobag has no target here
 test_copy_part_enc[sse-kms-sse-c-STANDARD-STANDARD-8388608] | unjudged | The suite expects something else than AWS answers. No correction is written, because Gobag has no target here

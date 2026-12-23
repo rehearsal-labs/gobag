@@ -73,6 +73,8 @@ jobs:
             check: --known tests/s3/conformance/servers/rustfs.txt
           - server: seaweedfs
             check: --must-fail tests/s3/conformance/servers/seaweedfs.txt
+          - server: aws-emulator
+            check: ''
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
@@ -84,7 +86,9 @@ jobs:
         env:
           JUDGE_ACCESS_KEY: judgeaccess
           JUDGE_SECRET_KEY: judgesecretkey
-        run: tests/s3/conformance/judge.py --endpoint http://127.0.0.1:9000 --levels "$LEVELS" --rules aws ${{ matrix.check }}
+        run: |
+          if [ -f "$RUNNER_TEMP/server/keys" ]; then set -a; . "$RUNNER_TEMP/server/keys"; set +a; fi
+          tests/s3/conformance/judge.py --endpoint http://127.0.0.1:9000 --levels "$LEVELS" --rules aws ${{ matrix.check }}
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
@@ -92,4 +96,5 @@ jobs:
           path: |
             build/s3-judge/judge.json
             build/s3-judge/*.log
+            ${{ runner.temp }}/server/server.log
           retention-days: 5

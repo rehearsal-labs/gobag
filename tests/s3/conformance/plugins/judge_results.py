@@ -6,7 +6,10 @@ from pathlib import Path
 
 WANTED = set(Path(os.environ['JUDGE_TESTS']).read_text().splitlines())
 # These write thousands of objects one after the other.
-SLOW = 'test_bucket_list_delimiter_not_skip_special', 'test_multi_object_delete_key_limit', 'test_multi_objectv2_delete_key_limit'
+SLOW = (
+    'test_bucket_list_delimiter_not_skip_special', 'test_multi_object_delete_key_limit', 'test_multi_objectv2_delete_key_limit',
+    'test_s3_put_more_than_1000_items',
+)
 results = {}
 
 
