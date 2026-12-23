@@ -148,6 +148,8 @@ for file in $dependencies; do
   cp "$valkey/deps/$file" "$out/licenses/valkey/${name%.txt}.txt"
 done
 cp "$root/licenses/go.txt" "$out/licenses/go/go.txt"
+# The names of the S3 operations come from Amazon's model of S3, which is no Go module.
+cp "$root/licenses/s3-model.txt" "$out/licenses/go/s3-model.txt"
 (cd "$root" && go list -deps -f '{{with .Module}}{{if not .Main}}{{.Path}} {{.Dir}}{{end}}{{end}}' . | sort -u) |
   while read -r module folder; do
     cp "$folder/LICENSE" "$out/licenses/go/$(echo "$module" | tr / _).txt"

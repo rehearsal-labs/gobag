@@ -137,21 +137,29 @@ func demoValkey(port int) error {
 	return err
 }
 
+// askS3 signs in as an account that Gobag does not know, whose signature it cannot check.
+func askS3(method, url, body string) (*http.Response, error) {
+	request, err := http.NewRequest(method, url, strings.NewReader(body))
+	if err != nil {
+		return nil, err
+	}
+	request.Header.Set("Authorization", "AWS4-HMAC-SHA256 Credential=gobag-demo/20261223/us-east-1/s3/aws4_request, SignedHeaders=host, Signature=unchecked")
+	return http.DefaultClient.Do(request)
+}
+
 func demoS3(port int) error {
-	url := "http://" + address(port) + "/demo/hello.txt"
-	request, err := http.NewRequest(http.MethodPut, url, strings.NewReader("hello"))
-	if err != nil {
-		return err
+	bucket := "http://" + address(port) + "/demo"
+	for _, write := range []struct{ url, body string }{{bucket, ""}, {bucket + "/hello.txt", "hello"}} {
+		response, err := askS3(http.MethodPut, write.url, write.body)
+		if err != nil {
+			return err
+		}
+		response.Body.Close()
+		if response.StatusCode != http.StatusOK {
+			return fmt.Errorf("write answered %s", response.Status)
+		}
 	}
-	response, err := http.DefaultClient.Do(request)
-	if err != nil {
-		return err
-	}
-	response.Body.Close()
-	if response.StatusCode != http.StatusOK {
-		return fmt.Errorf("write answered %s", response.Status)
-	}
-	response, err = http.Get(url)
+	response, err := askS3(http.MethodGet, bucket+"/hello.txt", "")
 	if err != nil {
 		return err
 	}

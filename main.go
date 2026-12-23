@@ -1,21 +1,22 @@
-// Gobag starts Postgres, Valkey and stand-ins for S3 and Kafka, so a project's tests run without Docker.
+// Gobag starts Postgres, Valkey, an S3 server and a stand-in for Kafka, so a project's tests run without Docker.
 package main
 
 import (
 	"fmt"
 	"os"
 	"os/signal"
-	"strings"
 	"syscall"
 	"text/tabwriter"
 	"time"
 
 	"golang.org/x/sys/unix"
+
+	"github.com/rehearsal-labs/gobag/internal/s3"
 )
 
 const version = "0.1.0"
 
-const help = `Gobag runs tests with Postgres, Valkey and stand-ins for S3 and Kafka without Docker.
+const help = `Gobag runs tests with Postgres, Valkey, S3 and Kafka without Docker.
 
 Usage:
   gobag run -- <command>   Start the services, run the command, then stop the services.
@@ -24,7 +25,7 @@ Usage:
   gobag --version          Print the version.
 
 Postgres and Valkey are the real engines. Valkey is the open fork of Redis.
-S3 and Kafka are stand-ins that run inside Gobag: gofakes3 and kfake.
+S3 is a server built into Gobag. Kafka is a stand-in that runs inside Gobag: kfake.
 
 The command gets DATABASE_URL, REDIS_URL, AWS_ENDPOINT_URL_S3 and KAFKA_BROKERS.
 `
@@ -32,8 +33,29 @@ The command gets DATABASE_URL, REDIS_URL, AWS_ENDPOINT_URL_S3 and KAFKA_BROKERS.
 var labels = [4]struct{ name, kind string }{
 	{"Postgres", "real engine"},
 	{"Valkey", "real engine"},
-	{"S3", "stand-in (gofakes3)"},
+	{"S3", "built into Gobag"},
 	{"Kafka", "stand-in (kfake)"},
+}
+
+// AWS clients refuse to start without credentials and a region. The command gets these where the
+// person has set none.
+var awsSettings = [3]struct{ name, value string }{
+	{"AWS_ACCESS_KEY_ID", "gobag"},
+	{"AWS_SECRET_ACCESS_KEY", "gobag"},
+	{"AWS_REGION", "us-east-1"},
+}
+
+// credentials is the key pair that the command has, so S3 can check what it signs.
+func credentials() s3.Credentials {
+	var pair [2]string
+	for index := range pair {
+		value, set := os.LookupEnv(awsSettings[index].name)
+		if !set {
+			value = awsSettings[index].value
+		}
+		pair[index] = value
+	}
+	return s3.Credentials{AccessKeyID: pair[0], SecretAccessKey: pair[1]}
 }
 
 func main() {
@@ -92,11 +114,9 @@ func run(command []string) int {
 	defer started.stop()
 
 	settings := started.environment()
-	// AWS clients refuse to start without credentials and a region. The S3 stand-in checks neither.
-	for _, setting := range []string{"AWS_ACCESS_KEY_ID=gobag", "AWS_SECRET_ACCESS_KEY=gobag", "AWS_REGION=us-east-1"} {
-		name, _, _ := strings.Cut(setting, "=")
-		if _, set := os.LookupEnv(name); !set {
-			settings = append(settings, setting)
+	for _, one := range awsSettings {
+		if _, set := os.LookupEnv(one.name); !set {
+			settings = append(settings, one.name+"="+one.value)
 		}
 	}
 	child, ownGroup := started.command, started.command.SysProcAttr.Setpgid

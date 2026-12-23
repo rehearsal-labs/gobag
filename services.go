@@ -15,9 +15,9 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/johannesboyne/gofakes3"
-	"github.com/johannesboyne/gofakes3/backend/s3mem"
 	"github.com/twmb/franz-go/pkg/kfake"
+
+	"github.com/rehearsal-labs/gobag/internal/s3"
 )
 
 // Each run keeps everything in one temporary folder. Its lock file is held for the whole run,
@@ -66,6 +66,7 @@ type services struct {
 	postgres  *server
 	valkey    *server
 	s3        *http.Server
+	objects   *s3.Server // answers what s3 receives
 	s3Port    int
 	kafka     *kfake.Cluster
 	kafkaPort int
@@ -128,9 +129,8 @@ func start(usual bool, command []string) (*services, error) {
 	s3Listener, s3Error := listen(ports[2])
 	if s3Error == nil {
 		started.s3Port = s3Listener.Addr().(*net.TCPAddr).Port
-		// Buckets are created on first use, so tests need no setup step.
-		faker := gofakes3.New(s3mem.New(), gofakes3.WithAutoBucket(true), gofakes3.WithLogger(gofakes3.DiscardLog()))
-		started.s3 = &http.Server{Handler: refuseUnsupported(faker.Server()), ErrorLog: silent}
+		started.objects = s3.New(started.folder, credentials())
+		started.s3 = &http.Server{Handler: started.objects, ErrorLog: silent}
 		go started.s3.Serve(s3Listener)
 	}
 
@@ -200,18 +200,19 @@ func (s *services) stop() bool {
 		<-s.exited
 		s.settings.Close()
 	}
-	standIns := make(chan struct{})
+	inside := make(chan struct{})
 	go func() {
-		defer close(standIns)
+		defer close(inside)
 		if s.s3 != nil {
 			s.s3.Close()
+			s.objects.Close()
 		}
 		if s.kafka != nil {
 			s.kafka.Close()
 		}
 	}()
 	select {
-	case <-standIns:
+	case <-inside:
 	case <-time.After(5 * time.Second):
 		// They run inside Gobag, so they are gone at the latest when Gobag ends.
 	}

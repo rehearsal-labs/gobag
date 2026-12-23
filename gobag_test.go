@@ -3,7 +3,6 @@ package main
 import (
 	"bufio"
 	"bytes"
-	"crypto/md5"
 	"encoding/binary"
 	"fmt"
 	"io"
@@ -47,7 +46,8 @@ func TestMain(m *testing.M) {
 	}
 	// The tests would pass on an old binary and say nothing about the code as it is now.
 	sources, _ := filepath.Glob("*.go")
-	for _, source := range append(sources, "go.mod") {
+	inside, _ := filepath.Glob("internal/*/*.go")
+	for _, source := range append(append(sources, inside...), "go.mod") {
 		if info, err := os.Stat(source); err == nil && !strings.HasSuffix(source, "_test.go") && info.ModTime().After(built.ModTime()) {
 			fmt.Fprintf(os.Stderr, "%s changed after the bundle was built. Build it again with scripts/bundle.sh.\n", source)
 			os.Exit(1)
@@ -130,7 +130,7 @@ func TestDemo(t *testing.T) {
 	if err != nil {
 		t.Fatalf("demo failed: %v\n%s", err, output)
 	}
-	for _, line := range []string{"Postgres   real engine", "Valkey     real engine", "S3         stand-in (gofakes3)", "Kafka      stand-in (kfake)"} {
+	for _, line := range []string{"Postgres   real engine", "Valkey     real engine", "S3         built into Gobag", "Kafka      stand-in (kfake)"} {
 		if !strings.Contains(string(output), line) {
 			t.Errorf("demo output lacks %q:\n%s", line, output)
 		}
@@ -888,13 +888,19 @@ func TestExampleProject(t *testing.T) {
 	}
 }
 
-func TestS3RefusesWhatTheStandInLacks(t *testing.T) {
-	if output, err := helperCommand(temporaryFolder(t), "s3").CombinedOutput(); err != nil {
-		t.Fatalf("%v\n%s", err, output)
+func TestS3KnowsTheCredentialsOfTheCommand(t *testing.T) {
+	for _, own := range [][]string{nil, {"AWS_ACCESS_KEY_ID=mine", "AWS_SECRET_ACCESS_KEY=secret"}} {
+		temporary := temporaryFolder(t)
+		if output, err := helperCommand(temporary, "s3", own...).CombinedOutput(); err != nil {
+			t.Fatalf("%v\n%s", err, output)
+		}
+		if left := entries(temporary, runFolderPrefix); len(left) > 0 {
+			t.Errorf("the run folder is left with %v", entries(left[0], ""))
+		}
 	}
 }
 
-func TestStandInsPrintNothing(t *testing.T) {
+func TestServersInsideGobagPrintNothing(t *testing.T) {
 	runQuietly(t, temporaryFolder(t)) // creates the template, which Gobag tells the person about
 	if output, err := helperCommand(temporaryFolder(t), "hang-ups").CombinedOutput(); err != nil || len(output) > 0 {
 		t.Fatalf("%v, and the terminal shows:\n%s", err, output)
@@ -1279,87 +1285,67 @@ func overIPv6(port int) int {
 	return listener.Addr().(*net.TCPAddr).Port
 }
 
-// hangUp leaves during answers, which makes gofakes3 answer twice, and sends Kafka what it cannot read.
+// hangUp leaves during answers of S3, and sends Kafka what it cannot read.
 func hangUp(s3, kafka int) int {
-	large := "http://" + address(s3) + "/demo/large"
-	request, _ := http.NewRequest(http.MethodPut, large, strings.NewReader(strings.Repeat("gobag", 2<<20)))
-	response, err := http.DefaultClient.Do(request)
+	bucket := "http://" + address(s3) + "/demo"
+	askS3(http.MethodPut, bucket, "")
+	response, err := askS3(http.MethodPut, bucket+"/large", strings.Repeat("gobag", 2<<20))
 	for range 10 {
 		if err != nil {
 			fmt.Println(err)
 			return 1
 		}
 		response.Body.Close()
-		response, err = http.Get(large)
+		response, err = askS3(http.MethodGet, bucket+"/large", "")
 	}
 	if connection, err := net.Dial("tcp", address(kafka)); err == nil {
 		io.WriteString(connection, "this is not a Kafka request")
 		connection.Close()
 	}
-	// The stand-ins notice a moment later.
+	// Both notice a moment later.
 	time.Sleep(200 * time.Millisecond)
 	return 0
 }
 
-// s3Checks proves that a request for what the stand-in lacks changes nothing, and that the
-// parameters that AWS clients add to other requests do no harm.
+// s3Checks proves that S3 checks the signatures of the key pair that the command has, and leaves a
+// large object in the run folder for Gobag to delete.
 func s3Checks(endpoint string) int {
-	failed, answer := 0, ""
-	expect := func(code int, text, method, path, body string, header ...string) {
-		request, _ := http.NewRequest(method, endpoint+path, strings.NewReader(body))
-		if len(header) == 2 {
-			request.Header.Set(header[0], header[1])
-		}
-		response, err := http.DefaultClient.Do(request)
+	forged, _ := http.NewRequest(http.MethodPut, endpoint+"/bucket", nil)
+	now := time.Now().UTC()
+	forged.Header.Set("X-Amz-Date", now.Format("20060102T150405Z"))
+	forged.Header.Set("X-Amz-Content-Sha256", "UNSIGNED-PAYLOAD")
+	forged.Header.Set("Authorization", fmt.Sprintf("AWS4-HMAC-SHA256 Credential=%s/%s/us-east-1/s3/aws4_request, "+
+		"SignedHeaders=host;x-amz-content-sha256;x-amz-date, Signature=forged", os.Getenv("AWS_ACCESS_KEY_ID"), now.Format("20060102")))
+	response, err := http.DefaultClient.Do(forged)
+	expect := func(code int, text string) bool {
 		if err != nil {
-			panic(err)
+			fmt.Println(err)
+			return false
 		}
 		defer response.Body.Close()
 		content, _ := io.ReadAll(response.Body)
-		answer = string(content)
-		if response.StatusCode != code || method != "HEAD" && !strings.Contains(answer, text) {
-			fmt.Printf("%s %s %q answered %d %s, want %d %s\n", method, path, header, response.StatusCode, answer, code, text)
-			failed = 1
+		if response.StatusCode != code || !strings.Contains(string(content), text) {
+			fmt.Printf("%s %s answered %s %s, want %d %s\n", response.Request.Method, response.Request.URL, response.Status, content, code, text)
+			return false
+		}
+		return true
+	}
+	if !expect(403, "SignatureDoesNotMatch") {
+		return 1
+	}
+	for _, one := range []struct {
+		method, path, body string
+		code               int
+		text               string
+	}{
+		{"GET", "/bucket/key", "", 404, "NoSuchBucket"},
+		{"PUT", "/bucket", "", 200, ""},
+		{"PUT", "/bucket/large", strings.Repeat("gobag", 1<<20), 200, ""},
+		{"PUT", "/bucket?policy", "{}", 501, "PutBucketPolicy"},
+	} {
+		if response, err = askS3(one.method, endpoint+one.path, one.body); !expect(one.code, one.text) {
+			return 1
 		}
 	}
-	refused := func(method, path string, header ...string) {
-		expect(501, "<Code>NotImplemented</Code>", method, path, "<Configuration/>", header...)
-	}
-	expect(200, "", "PUT", "/empty", "")
-	expect(200, "", "PUT", "/full/file", "original")
-	for name, answered := range subresources {
-		for _, method := range []string{"GET", "HEAD", "PUT", "POST", "DELETE"} {
-			if method != answered {
-				refused(method, "/empty?"+name)
-				refused(method, "/full/file?versionId=null&"+name+"=")
-			}
-		}
-	}
-	refused("DELETE", "/full/file?uploadId=")
-	refused("PUT", "/full/file?partNumber=1&uploadId=1", "X-Amz-Copy-Source", "/full/file")
-	refused("PUT", "/full/file", "X-Amz-Write-Offset-Bytes", "8")
-	refused("PUT", "/full/file", "If-None-Match", `"0123456789abcdef-2"`)
-	refused("DELETE", "/full/file", "If-Match", `"0123456789abcdef"`)
-	form := []string{"Content-Type", "multipart/form-data; boundary=end"}
-	fields := "--end\r\nContent-Disposition: form-data; name=\"key\"\r\n\r\n%s\r\n--end\r\n" +
-		"Content-Disposition: form-data; name=\"file\"; filename=\"a\"\r\n\r\nform\r\n--end--\r\n"
-	expect(501, "NotImplemented", "POST", "/full", fmt.Sprintf(fields, "${filename}"), form...)
-	expect(200, "<Name>empty</Name>", "GET", "/", "")
-	expect(200, "<KeyCount>1</KeyCount>", "GET", "/full?list-type=2&prefix=fi&max-keys=9&x-id=ListObjectsV2", "")
-
-	expect(200, "original", "GET", "/full/file?X-Amz-Signature=0&response-content-type=text/csv&partNumber=1&x-id=GetObject", "")
-	expect(200, "", "PUT", "/full/file?acl", "")
-	expect(200, "LocationConstraint", "GET", "/full?location", "")
-	expect(200, "", "PUT", "/full?versioning", "<VersioningConfiguration><Status>Enabled</Status></VersioningConfiguration>")
-	expect(200, "<UploadId>", "POST", "/full/file?uploads", "")
-	upload := "/full/file?uploadId=" + regexp.MustCompile("<UploadId>(.*)</UploadId>").FindStringSubmatch(answer)[1]
-	expect(200, "", "PUT", upload+"&partNumber=1&x-id=UploadPart", "in parts")
-	expect(200, "<ETag>", "POST", upload, fmt.Sprintf("<CompleteMultipartUpload><Part><PartNumber>1</PartNumber><ETag>%x</ETag></Part>"+
-		"</CompleteMultipartUpload>", md5.Sum([]byte("in parts"))))
-	expect(200, "in parts", "GET", "/full/file", "")
-	expect(200, "original", "GET", "/full/file?versionId=null", "")
-	expect(200, "", "POST", "/full", fmt.Sprintf(fields, "form"), form...)
-	expect(200, "<Key>form</Key>", "POST", "/full?delete", "<Delete><Object><Key>form</Key></Object></Delete>")
-	expect(204, "", "DELETE", "/empty", "")
-	return failed
+	return 0
 }
