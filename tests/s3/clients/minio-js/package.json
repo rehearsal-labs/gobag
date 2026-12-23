@@ -1,0 +1,8 @@
+{
+  "name": "gobag-s3-story-minio-js",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "minio": "8.0.7"
+  }
+}

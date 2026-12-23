@@ -1,0 +1,203 @@
+{
+  "aws-cli": {
+    "name": "AWS CLI v2",
+    "setup": "sh setup.sh",
+    "run": "python3 adapter.py",
+    "not_applicable": {
+      "presigned-put": "`aws s3 presign` signs only GET"
+    }
+  },
+  "boto3": {
+    "name": "boto3",
+    "setup": "python3 -m venv .venv && .venv/bin/pip install --quiet --require-hashes -r requirements.txt",
+    "run": ".venv/bin/python adapter.py"
+  },
+  "javascript": {
+    "name": "AWS SDK for JavaScript v3",
+    "setup": "npm ci --no-audit --no-fund",
+    "run": "node adapter.mjs",
+    "not_applicable": {
+      "helper-download": "lib-storage has only an upload helper",
+      "helper-copy": "lib-storage has only an upload helper"
+    }
+  },
+  "go": {
+    "name": "AWS SDK for Go v2",
+    "folder": "go",
+    "setup": "go build -o bin/ ./...",
+    "run": "bin/aws",
+    "not_applicable": {
+      "helper-copy": "the transfer manager has no copy"
+    }
+  },
+  "minio-go": {
+    "name": "minio-go",
+    "folder": "go",
+    "setup": "go build -o bin/ ./...",
+    "run": "bin/minio"
+  },
+  "mc": {
+    "name": "MinIO mc",
+    "setup": "sh setup.sh",
+    "run": "python3 adapter.py",
+    "kind": "client that checks the server first",
+    "own_errors": true,
+    "not_applicable": {
+      "key-ends-in-slash": "mc takes such a key for a folder",
+      "middle-range": "`mc cat` has an offset but no end",
+      "range-past-the-end": "`mc cat` has an offset but no end",
+      "conditional-read": "mc has no conditions",
+      "conditional-write": "mc has no conditions",
+      "delete-many": "mc looks up each key first and reports a missing one itself",
+      "delete-missing": "mc looks up the key first and reports a missing one itself",
+      "multipart": "it has no multipart calls of its own",
+      "multipart-abort": "it has no multipart calls of its own",
+      "presigned-put": "`mc share upload` makes a form, not a PUT address",
+      "wrong-checksum": "mc computes checksums itself",
+      "copy-onto-itself": "mc adds to the old metadata and does not replace it"
+    }
+  },
+  "minio-js": {
+    "name": "minio-js",
+    "setup": "npm ci --no-audit --no-fund",
+    "run": "node adapter.mjs",
+    "not_applicable": {
+      "suffix-range": "getPartialObject needs an offset",
+      "conditional-read": "getObject takes no conditions",
+      "wrong-checksum": "it has no way to send a checksum"
+    }
+  },
+  "rclone": {
+    "name": "rclone",
+    "setup": "sh setup.sh",
+    "run": "python3 adapter.py",
+    "own_errors": true,
+    "settings": {
+      "RCLONE_CONFIG_STORY_TYPE": "s3",
+      "RCLONE_CONFIG_STORY_PROVIDER": "Other",
+      "RCLONE_CONFIG_STORY_ENV_AUTH": "true"
+    },
+    "not_applicable": {
+      "missing-bucket": "rclone creates the bucket before an upload",
+      "create-bucket-elsewhere": "rclone does not show where a bucket is",
+      "key-ends-in-slash": "rclone takes such a key for a folder",
+      "key-with-two-slashes": "rclone reads two slashes as one",
+      "range-past-the-end": "rclone knows the size and does not ask",
+      "conditional-read": "rclone has no conditions",
+      "conditional-write": "rclone has no conditions",
+      "delete-many": "rclone deletes one key per request",
+      "delete-missing": "rclone looks up the key first and reports a missing one itself",
+      "multipart": "it has no multipart calls of its own",
+      "multipart-abort": "it has no multipart calls of its own",
+      "presigned-put": "`rclone link` signs only GET",
+      "versioning": "rclone names versions by time, not by ID",
+      "tags": "rclone has no tags",
+      "wrong-checksum": "rclone computes checksums itself",
+      "copy-onto-itself": "rclone keeps the old content type and metadata"
+    }
+  },
+  "s3fs": {
+    "name": "s3fs",
+    "folder": "engines",
+    "setup": "sh setup.sh",
+    "run": ".venv/bin/python adapter.py s3fs",
+    "kind": "table engine",
+    "plays": [
+      "table"
+    ]
+  },
+  "pyarrow": {
+    "name": "PyArrow",
+    "folder": "engines",
+    "setup": "sh setup.sh",
+    "run": ".venv/bin/python adapter.py pyarrow",
+    "kind": "table engine",
+    "plays": [
+      "table"
+    ]
+  },
+  "duckdb": {
+    "name": "DuckDB",
+    "folder": "engines",
+    "setup": "sh setup.sh",
+    "run": ".venv/bin/python adapter.py duckdb",
+    "kind": "table engine",
+    "plays": [
+      "table"
+    ]
+  },
+  "ruby": {
+    "name": "AWS SDK for Ruby v3",
+    "setup": "bundle config set --local path vendor && bundle install --quiet",
+    "run": "bundle exec ruby adapter.rb",
+    "settings": {
+      "BUNDLE_FROZEN": "true"
+    }
+  },
+  "php": {
+    "name": "AWS SDK for PHP v3",
+    "setup": "composer install --quiet --no-interaction --no-progress",
+    "run": "php adapter.php"
+  },
+  "java": {
+    "name": "AWS SDK for Java v2, sync",
+    "setup": "gradle --quiet --console=plain installDist",
+    "run": "build/install/adapter/bin/adapter sync",
+    "not_applicable": {
+      "helper-upload": "the transfer manager needs the async client",
+      "helper-download": "the transfer manager needs the async client",
+      "helper-copy": "the transfer manager needs the async client"
+    }
+  },
+  "java-async": {
+    "name": "AWS SDK for Java v2, async",
+    "folder": "java",
+    "setup": "gradle --quiet --console=plain installDist",
+    "run": "build/install/adapter/bin/adapter async"
+  },
+  "dotnet": {
+    "name": "AWS SDK for .NET v4",
+    "setup": "dotnet build --configuration Release --output bin -p:RestoreLockedMode=true",
+    "run": "dotnet bin/adapter.dll",
+    "not_applicable": {
+      "helper-copy": "TransferUtility has no copy"
+    }
+  },
+  "rust": {
+    "name": "AWS SDK for Rust",
+    "setup": "cargo build --quiet --locked",
+    "run": "target/debug/aws",
+    "not_applicable": {
+      "put-stream": "PutObject needs a length, and the SDK has no helper that cuts a stream into parts",
+      "helper-upload": "the SDK has no helper of its own",
+      "helper-download": "the SDK has no helper of its own",
+      "helper-copy": "the SDK has no helper of its own"
+    }
+  },
+  "object-store": {
+    "name": "Rust object_store",
+    "folder": "rust",
+    "setup": "cargo build --quiet --locked",
+    "run": "target/debug/object_store",
+    "own_errors": true,
+    "settings": {
+      "AWS_ALLOW_HTTP": "true"
+    },
+    "not_applicable": {
+      "create-bucket": "object_store works inside one bucket that exists",
+      "create-bucket-again": "object_store works inside one bucket that exists",
+      "create-bucket-elsewhere": "object_store works inside one bucket that exists",
+      "delete-bucket": "object_store works inside one bucket that exists",
+      "key-ends-in-slash": "a path cannot end in a slash",
+      "key-with-two-slashes": "a path cannot have an empty part",
+      "copy-onto-itself": "copy cannot change metadata",
+      "multipart": "its multipart calls do not show parts or ETags",
+      "multipart-abort": "it cannot list unfinished uploads",
+      "versioning": "it can read a version but not list or switch on versions",
+      "tags": "it can write tags but not read them",
+      "wrong-checksum": "it computes checksums itself",
+      "helper-download": "it has no download helper",
+      "helper-copy": "copy sends one CopyObject"
+    }
+  }
+}

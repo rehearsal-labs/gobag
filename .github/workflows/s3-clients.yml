@@ -1,0 +1,173 @@
+name: S3 clients
+on:
+  push:
+    branches: ['s3/**', 'feat/s3-**']
+  workflow_dispatch:
+    inputs:
+      server:
+        description: The server to play the story against
+        type: choice
+        options: [gobag, rustfs]
+        default: gobag
+
+permissions:
+  contents: read
+
+concurrency:
+  group: s3-clients-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  # The server under test. While this ref has no such server, RustFS takes its place to check the story itself.
+  SERVER_REF: feat/s3-server
+  RUSTFS: https://github.com/rustfs/rustfs/releases/download/1.1.0/rustfs-linux-x86_64-gnu-v1.1.0.zip
+  RUSTFS_SHA256: 09ff3c593fea638645f071605716335203fc10c4fa6ee7b3855dc3be14819068
+  AWS_ENDPOINT_URL_S3: http://127.0.0.1:9000
+  AWS_ACCESS_KEY_ID: gobag
+  AWS_REGION: us-east-1
+
+jobs:
+  plan:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      clients: ${{ steps.plan.outputs.clients }}
+      server: ${{ steps.plan.outputs.server }}
+      commit: ${{ steps.plan.outputs.commit }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - id: plan
+        env:
+          WANTED: ${{ inputs.server || 'gobag' }}
+        run: |
+          server="$WANTED"
+          if [ "$server" = gobag ]; then
+            if git fetch --quiet --depth 1 origin "$SERVER_REF" && git cat-file -e FETCH_HEAD:internal/s3/cmd/serve; then
+              commit=$(git rev-parse FETCH_HEAD)
+              echo "Server: Gobag, $SERVER_REF at $commit" >> "$GITHUB_STEP_SUMMARY"
+            else
+              server=rustfs
+              echo "$SERVER_REF has no S3 server yet." >> "$GITHUB_STEP_SUMMARY"
+            fi
+          fi
+          if [ "$server" = rustfs ]; then echo "Server: RustFS, to check the story itself" >> "$GITHUB_STEP_SUMMARY"; fi
+          {
+            echo "server=$server"
+            echo "commit=$commit"
+            echo "clients=$(jq --compact-output keys_unsorted tests/s3/clients/clients.json)"
+          } >> "$GITHUB_OUTPUT"
+
+  # Temporary: writes the lock files that are not in the repository yet.
+  locks:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - working-directory: tests/s3/clients
+        run: |
+          for folder in boto3 engines; do
+            (cd $folder && pipx run uv pip compile --quiet --universal --python-version 3.12 --generate-hashes requirements.in -o requirements.txt)
+          done
+          (cd ruby && bundle lock --add-platform x86_64-linux && cat Gemfile.lock)
+          (cd php && composer update --no-install --quiet)
+          (cd dotnet && dotnet restore)
+          (cd rust && cargo generate-lockfile)
+          (cd java && gradle --quiet --console=plain dependencies --write-locks > /dev/null)
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: locks
+          path: |
+            tests/s3/clients/*/requirements.txt
+            tests/s3/clients/*/Gemfile.lock
+            tests/s3/clients/*/composer.lock
+            tests/s3/clients/*/packages.lock.json
+            tests/s3/clients/*/Cargo.lock
+            tests/s3/clients/*/gradle.lockfile
+          retention-days: 5
+
+  client:
+    needs: [plan, locks]
+    name: ${{ matrix.client }}
+    strategy:
+      fail-fast: false
+      matrix:
+        client: ${{ fromJSON(needs.plan.outputs.clients) }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      CLIENT: ${{ matrix.client }}
+      SERVER: ${{ needs.plan.outputs.server }}
+      # RustFS wants a secret of at least eight characters.
+      AWS_SECRET_ACCESS_KEY: ${{ needs.plan.outputs.server == 'rustfs' && 'gobag-secret' || 'gobag' }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: env.SERVER == 'gobag'
+        with:
+          persist-credentials: false
+          ref: ${{ needs.plan.outputs.commit }}
+          path: build/server
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: locks
+          path: tests/s3/clients
+      - name: Set up the client
+        run: python3 tests/s3/clients/run.py "$CLIENT" --setup
+      - name: Start the server
+        run: |
+          if [ "$SERVER" = rustfs ]; then
+            mkdir -p build/server
+            curl -fsSLo build/rustfs.zip "$RUSTFS"
+            echo "$RUSTFS_SHA256  build/rustfs.zip" | sha256sum --check --quiet
+            unzip -q build/rustfs.zip -d build/server
+            chmod +x build/server/rustfs
+          fi
+          sh tests/s3/clients/server.sh "$SERVER" "$PWD/build/server" "$RUNNER_TEMP/s3"
+      - name: Play the story
+        run: |
+          mkdir -p build/results
+          failed=0
+          for address in "" --localhost; do
+            python3 tests/s3/clients/run.py "$CLIENT" --server "$SERVER" $address \
+              --out "build/results/$CLIENT${address:---127.0.0.1}.json" || failed=1
+          done
+          exit $failed
+      - name: Record what the client sends
+        if: always()
+        run: python3 tests/s3/clients/run.py "$CLIENT" --wire --out "build/results/$CLIENT--wire.json"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: result-${{ matrix.client }}
+          path: build/results
+          retention-days: 5
+
+  table:
+    needs: client
+    if: always()
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: result-*
+          path: build/results
+      - run: python3 tests/s3/clients/table.py build/results | tee build/table.md >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: table
+          path: build/table.md
+          retention-days: 5

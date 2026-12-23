@@ -1,0 +1,11 @@
+__pycache__/
+.venv
+.extensions/
+.bundle/
+.gradle/
+/*/bin/
+/*/build/
+/*/cli/
+/*/obj/
+/*/target/
+/*/vendor/
