@@ -1,19 +1,20 @@
-# Where Gobag's own server differs from AWS on purpose. Used with --rules gobag, and named in every report.
-# test | how it is judged | reason
+# Where Gobag's own server differs from AWS on purpose. exceptions.patch changes what these tests expect, with --rules gobag
+# only, and every report names them.
+# test | reason
 #
 # 1. Any access key is accepted. A signature is verified only for the key pair that the server was started with, and the
 #    expiry of a presigned address is checked for every key. test_list_buckets_bad_auth, the known key with a wrong
 #    secret, must still be refused.
-test_list_buckets_invalid_auth | exceptions.patch: succeeds | Any access key is accepted
-test_post_object_invalid_access_key | exceptions.patch: succeeds | Any access key is accepted, also in a browser form
-test_post_object_authenticated_request_bad_access_key | exceptions.patch: succeeds | Any access key is accepted, also in a browser form
+test_list_buckets_invalid_auth | Any access key is accepted
+test_post_object_invalid_access_key | Any access key is accepted, also in a browser form
+test_post_object_authenticated_request_bad_access_key | Any access key is accepted, also in a browser form
 #
 # 2. ACL headers and ACL documents on a write are stored and returned, while a new AWS bucket refuses them. public-read
-#    and public-read-write open anonymous reads and writes. Other grants open nothing. The suite already expects a server
-#    that accepts ACLs, and no record holds the refusal, so no test is listed here.
+#    and public-read-write open anonymous reads and writes. Other grants open nothing. This changes no test: the suite
+#    already expects a server that accepts ACLs, and no record holds the refusal.
 #
-# 3. Region names outside the pattern of AWS, such as auto or local, are accepted.
-TestS3::test_create_bucket_aws_global | may fail | The region aws-global in a signature is accepted, and AWS answers AuthorizationHeaderMalformed
+# 3. Region names outside the pattern of AWS, such as auto or local, are accepted. This changes no test: the records only
+#    refuse aws-global in a signature and invalid names in LocationConstraint.
 #
 # As on AWS, and therefore no exceptions: a request without a signature answers 403 AccessDenied, and a body in HTTP
 # chunks without a length answers 501 NotImplemented and names Transfer-Encoding.

@@ -41,7 +41,7 @@ jobs:
             branch=$GOBAG_REF commit=$(git rev-parse FETCH_HEAD)
           fi
           echo "Gobag under test: $branch at $commit" | tee -a "$GITHUB_STEP_SUMMARY"
-          if ! git cat-file -e "$commit:internal/s3/cmd/serve"; then
+          if ! git cat-file -e "$commit:internal/s3/cmd/serve" 2> /dev/null; then
             echo "Nothing to judge: it has no internal/s3/cmd/serve." | tee -a "$GITHUB_STEP_SUMMARY"
             exit
           fi

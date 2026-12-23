@@ -22,9 +22,8 @@ LEVELS = {
     'access': 'Access',
     'other': 'Other',
 }
-# "text": the status and the code of an error are AWS's, but its message or a detail is not. "exception": listed in
-# exceptions.txt. Both are shown and are no failures.
-FINE = 'passed', 'text', 'exception'
+# "text": the status and the code of an error are AWS's, but its message or a detail is not. Shown, and not a failure.
+FINE = 'passed', 'text'
 AWS = 'https://s3.us-east-1.amazonaws.com'
 TARGETS = ['objects', 'application', 'protection-step2']
 CEPH = 'https://github.com/ceph/s3-tests', '5b3987116eca0b4b8fa57d6b10f3db57bab196b6'
@@ -99,8 +98,8 @@ def patch(folder, name, expected):
 
 
 def exceptions(options):
-    """The tests that Gobag's own rules decide, each with how it is judged and the reason."""
-    return {row[0]: row[1:] for row in rows(HERE / 'exceptions.txt')} if options.rules == 'gobag' else {}
+    """The tests that Gobag's own rules decide, with the reasons."""
+    return dict(rows(HERE / 'exceptions.txt')) if options.rules == 'gobag' else {}
 
 
 def python(work):
@@ -122,7 +121,7 @@ def run_tests(options, suite, plugins, folder, files, names, at_once):
     written.unlink(missing_ok=True)
     environment = {
         **{name: os.environ[name] for name in ('PATH', 'HOME', 'TMPDIR', 'LANG') if name in os.environ},
-        'PYTHONPATH': str(HERE / 'plugins'), 'PYTHONDONTWRITEBYTECODE': '1',
+        'PYTHONPATH': str(HERE / 'plugins'),
         'S3TEST_CONF': 's3tests.conf.SAMPLE', 'JUDGE_TESTS': str(listed), 'JUDGE_RESULTS': str(written),
         'JUDGE_RESPONSES': str(work / 'responses' / suite),
         # The AWS runtime makes the checksums that the records need, but it signs no lifetime of zero or less.
@@ -158,7 +157,7 @@ def judge_ceph(options):
     fetch(folder, CEPH)
     patch(folder, 'corrections.patch', {row[0] for level in LISTS for row in rows(HERE / f'levels/{level}.txt') if row[1:2] == ['corrected']})
     if options.rules == 'gobag':
-        patch(folder, 'exceptions.patch', {test for test, (how, _) in exceptions(options).items() if how.startswith('exceptions.patch')})
+        patch(folder, 'exceptions.patch', set(exceptions(options)))
     names = list(dict.fromkeys(name for level in options.levels for name in counted(level)))
     # This test compares the whole list of buckets, so no other test may run beside it.
     alone = [name for name in names if name == 'test_list_buckets_paginated']
@@ -179,9 +178,6 @@ def judge_records(options):
     results = run_tests(options, 'records', RECORDS, folder, LOCALSTACK_TESTS, levels, options.at_once)
     ran = {name.split('[')[0] for name in results}
     results |= {name: {'outcome': 'missing', 'seconds': 0, 'reason': 'LocalStack has no such test'} for name in levels.keys() - ran}
-    for name in exceptions(options).keys() & results.keys():
-        if results[name]['outcome'] == 'failed':
-            results[name]['outcome'] = 'exception'
     return [{'suite': 'records', 'level': levels[name.split('[')[0]], 'test': name, **result} for name, result in results.items()]
 
 
@@ -195,7 +191,6 @@ def report(options, results, seconds):
         for suite in options.suites:
             outcomes = [result['outcome'] for result in results if result['suite'] == suite and LEVELS.get(result['level'], 'Other') == group]
             text = f", {outcomes.count('text')} differ in error text" if 'text' in outcomes else ''
-            text += f", {outcomes.count('exception')} by exception" if 'exception' in outcomes else ''
             cells.append(f"{outcomes.count('passed')} of {len(outcomes)}{text}" if outcomes else '')
         lines.append(f"| {group} | {' | '.join(cells)} |")
     lines.append(f'\n{seconds:.0f} seconds, rules: {options.rules}.')
@@ -206,10 +201,11 @@ def report(options, results, seconds):
             for result in failed:
                 reason = result.get('reason', '').splitlines() or ['']
                 lines.append(f"- `{result['test']}` ({suites[result['suite']]}, {result['outcome']}): {reason[0][:200]}")
-    decided = [(result, reasons[result['test']]) for reasons in [exceptions(options)] for result in results if result['test'] in reasons]
+    reasons = exceptions(options)
+    decided = [result for result in results if result['test'] in reasons]
     if decided:
         lines.append("\nDecided by Gobag's own rules and not by AWS's (exceptions.txt):\n")
-        lines += [f"- `{result['test']}` ({result['outcome']}): {reason}" for result, (_, reason) in decided]
+        lines += [f"- `{result['test']}` ({result['outcome']}): {reasons[result['test']]}" for result in decided]
     return '\n'.join(lines) + '\n'
 
 
@@ -266,7 +262,7 @@ def main():
         'JUDGE_ENDPOINT': options.endpoint, 'JUDGE_ACCESS_KEY': options.access_key, 'JUDGE_SECRET_KEY': options.secret_key,
         # Nothing of the person's own AWS set-up may reach a test.
         'AWS_CONFIG_FILE': os.devnull, 'AWS_SHARED_CREDENTIALS_FILE': os.devnull, 'AWS_EC2_METADATA_DISABLED': 'true',
-        'AWS_DEFAULT_REGION': 'us-east-1',
+        'AWS_DEFAULT_REGION': 'us-east-1', 'PYTHONDONTWRITEBYTECODE': '1',
     }
     if options.aws and subprocess.run([python(options.work), HERE / 'plugins/judge_aws.py'], env=options.environment).returncode:
         stop('the accounts are not ready')
