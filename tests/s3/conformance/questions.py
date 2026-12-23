@@ -46,8 +46,8 @@ def test_presigned_for_zero_seconds(s3_bucket):
 
 
 def test_if_match_star(s3_bucket):
-    """What does If-Match: * answer? LocalStack recorded 501 for PutObject and CopyObject in February 2026, and AWS's emulator
-    of October 2026 treats it as "the object exists". Nothing is recorded for CompleteMultipartUpload."""
+    """What does If-Match: * answer? LocalStack recorded 501 for PutObject and CopyObject in February 2026. AWS's emulator of
+    October 2026 answers 412 when the object exists and 404 when not. Nothing is recorded for CompleteMultipartUpload."""
     s3.put_object(Bucket=s3_bucket, Key='there')
     for key in 'there', 'missing':
         ask(s3.put_object, Bucket=s3_bucket, Key=key, IfMatch='*')
@@ -84,6 +84,6 @@ def test_malformed_checksum_of_the_whole_object(s3_bucket):
 
 
 def test_body_in_chunks_without_a_length(s3_bucket):
-    """Is it still 501 NotImplemented with Transfer-Encoding in Header? The only evidence is an answer that a user of an AWS
-    SDK logged in 2022."""
+    """Is it still 501 NotImplemented with Transfer-Encoding in Header, as test_object_write_with_chunked_transfer_encoding
+    expects? The evidence is an answer that a user of an AWS SDK logged in 2022. AWS's emulator accepts such a body."""
     requests.put(address_to_write(s3_bucket), data=iter([b'body']))

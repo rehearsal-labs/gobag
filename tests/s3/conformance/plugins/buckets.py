@@ -34,8 +34,10 @@ def empty(s3, bucket):
         held += [{'Bucket': bucket, 'Key': error['Key'], 'VersionId': error['VersionId']} for error in answer.get('Errors', [])]
     if locks and held:
         ends = max(release(s3, version) for version in held)
-        # The tests that nobody can bypass lock an object for some seconds only.
-        time.sleep(min(max((ends - datetime.datetime.now(datetime.timezone.utc)).total_seconds(), 0), 60))
+        seconds = (ends - datetime.datetime.now(datetime.timezone.utc)).total_seconds()
+        # Some tests lock an object for a few seconds in a way that nobody can bypass.
+        if 0 < seconds < 60:
+            time.sleep(seconds)
         for batch in versions(s3, bucket):
             s3.delete_objects(Bucket=bucket, Delete={'Objects': batch, 'Quiet': True}, **locks)
 

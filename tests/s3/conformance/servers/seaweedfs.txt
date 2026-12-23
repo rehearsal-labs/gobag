@@ -1,1 +1,12 @@
-# To be written from the first run.
+# What SeaweedFS 4.59 answers differently from AWS, one test for each behaviour that servers commonly get wrong together.
+# The judge must fail each of these. SeaweedFS departs in more places.
+# test | what SeaweedFS does
+test_get_multipart_object_attributes | GetObjectAttributes lists the parts of an upload without checksums
+test_put_current_object_if_none_match | A write with If-None-Match: <etag> answers 412, not 501
+test_put_object_if_match | A write with If-Match: * answers 412, not 501
+test_object_checksum_sha256 | A malformed checksum answers BadDigest, not InvalidRequest
+test_multipart_upload_empty | Completing an upload without parts answers MalformedXML, not InvalidRequest
+TestS3PublicAccessBlock::test_crud_public_access_block | A new bucket has no public access block
+test_cors_presigned_get_object | A preflight request without Origin answers 200, not 400
+test_bucket_create_exists | Creating a bucket that you own answers 409 in us-east-1, not 200
+test_bucket_list_encoding_basic | A space is %20 in an encoded listing, not +

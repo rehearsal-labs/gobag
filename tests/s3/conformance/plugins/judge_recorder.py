@@ -17,7 +17,7 @@ LARGEST = 64 * 1024
 folder = Path(os.environ['JUDGE_RESPONSES'])
 folder.mkdir(parents=True, exist_ok=True)
 saved = (folder / f"{os.environ.get('PYTEST_XDIST_WORKER', 'main')}.jsonl").open('a')
-NAMES = 'ACCESS_KEY', 'SECRET_KEY', 'ACCOUNT_ID', 'SECOND_ACCESS_KEY', 'SECOND_SECRET_KEY', 'SECOND_ACCOUNT_ID'
+NAMES = 'ACCESS_KEY', 'SECRET_KEY', 'ACCOUNT_ID', 'SECOND_ACCESS_KEY', 'SECOND_SECRET_KEY', 'SECOND_ACCOUNT_ID', 'KMS_KEY', 'SECOND_KMS_KEY'
 private = {os.environ[f'JUDGE_{name}']: f"<{name.lower().replace('_', '-')}>" for name in NAMES if os.environ.get(f'JUDGE_{name}')}
 IDENTIFYING = [
     (re.compile(r'(Signature=)[^&\s"]+'), r'\1<signature>'),

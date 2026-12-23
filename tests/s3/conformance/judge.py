@@ -125,6 +125,8 @@ def run_tests(options, suite, plugins, folder, files, names, at_once):
         'PYTHONPATH': str(HERE / 'plugins'), 'PYTHONDONTWRITEBYTECODE': '1',
         'S3TEST_CONF': 's3tests.conf.SAMPLE', 'JUDGE_TESTS': str(listed), 'JUDGE_RESULTS': str(written),
         'JUDGE_RESPONSES': str(work / 'responses' / suite),
+        # The AWS runtime makes the checksums that the records need, but it signs no lifetime of zero or less.
+        'BOTO_DISABLE_CRT': str(suite == 'ceph'),
         **options.environment,
     }
     if options.save_responses:

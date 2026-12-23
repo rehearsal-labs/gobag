@@ -1,1 +1,487 @@
-# To be written from the first run.
+# Where RustFS 1.1.0 departs from AWS, from its run in GitHub Actions. The judge must fail exactly these tests.
+# test | what RustFS does
+# The evidence of AWS's answer stands with the test in levels/, or it is the record that the test compares with.
+
+# Objects, ceph/s3-tests: 6
+test_object_create_bad_md5_empty | Accepts an empty Content-MD5, and AWS answers InvalidDigest
+test_bucket_listv2_continuationtoken_empty | Accepts an empty continuation token
+test_object_write_with_chunked_transfer_encoding | Answers 411 MissingContentLength, not 501 NotImplemented
+test_bucket_list_encoding_basic | Encodes a space as %20
+test_bucket_listv2_encoding_basic | Encodes a space as %20
+test_bucket_listv2_both_continuationtoken_startafter | Returns StartAfter beside a continuation token
+
+# Application, ceph/s3-tests: 19
+test_non_multipart_get_part | Answers 400 to a part that does not exist, not 416
+test_object_checksum_crc64nvme | Answers BadDigest to a malformed checksum, not InvalidRequest
+test_object_checksum_sha256 | Answers BadDigest to a malformed checksum, not InvalidRequest
+test_put_excess_tags | Answers InvalidTag to more than 10 tags, not BadRequest
+test_multipart_upload_empty | Answers MalformedXML, not InvalidRequest
+test_put_current_object_if_match | Carries out If-Match: *, and AWS answers 501
+test_put_object_current_if_match | Carries out If-Match: *, and AWS answers 501
+test_put_object_if_match | Carries out If-Match: *, and AWS answers 501
+test_multipart_checksum_sha256 | Completes a SHA256 upload without the checksums of the parts
+test_multipart_get_part | Leaves out the number of parts
+test_multipart_single_get_part | Leaves out the number of parts
+test_get_multipart_object_attributes | Lists the parts of an upload without checksums
+test_get_single_multipart_object_attributes | Lists the parts of an upload without checksums
+test_multipart_use_cksum_helper_crc32 | Returns a checksum for a part of an object that has one checksum for the whole
+test_multipart_use_cksum_helper_crc32c | Returns a checksum for a part of an object that has one checksum for the whole
+test_multipart_use_cksum_helper_crc64nvme | Returns a checksum for a part of an object that has one checksum for the whole
+test_get_multipart_checksum_object_attributes | Returns the checksum with the number of parts
+test_multipart_use_cksum_helper_sha1 | Returns the checksum with the number of parts
+test_multipart_use_cksum_helper_sha256 | Returns the checksum with the number of parts
+
+# Protection, second step, ceph/s3-tests: 4
+test_delete_bucket_encryption_s3 | Answers "not found" for a bucket without a setting, and AWS encrypts it with AES256
+test_get_bucket_encryption_s3 | Answers "not found" for a bucket without a setting, and AWS encrypts it with AES256
+test_object_lock_put_obj_lock_invalid_days | Answers InvalidRetentionPeriod, not InvalidArgument
+test_object_lock_put_obj_lock_invalid_years | Answers InvalidRetentionPeriod, not InvalidArgument
+
+# Protection, ceph/s3-tests: 41
+test_delete_bucket_encryption_kms | Answers "not found" for a bucket without a setting, and AWS encrypts it with AES256
+test_get_bucket_encryption_kms | Answers "not found" for a bucket without a setting, and AWS encrypts it with AES256
+test_copy_enc[sse-c-sse-kms-STANDARD-STANDARD-1024] | Has no KMS in this set-up
+test_copy_enc[sse-c-sse-kms-STANDARD-STANDARD-1048576] | Has no KMS in this set-up
+test_copy_enc[sse-c-sse-kms-STANDARD-STANDARD-1] | Has no KMS in this set-up
+test_copy_enc[sse-c-sse-kms-STANDARD-STANDARD-8388608] | Has no KMS in this set-up
+test_copy_enc[sse-kms-sse-c-STANDARD-STANDARD-1024] | Has no KMS in this set-up
+test_copy_enc[sse-kms-sse-c-STANDARD-STANDARD-1048576] | Has no KMS in this set-up
+test_copy_enc[sse-kms-sse-c-STANDARD-STANDARD-1] | Has no KMS in this set-up
+test_copy_enc[sse-kms-sse-c-STANDARD-STANDARD-8388608] | Has no KMS in this set-up
+test_copy_enc[sse-kms-sse-kms-STANDARD-STANDARD-1024] | Has no KMS in this set-up
+test_copy_enc[sse-kms-sse-kms-STANDARD-STANDARD-1048576] | Has no KMS in this set-up
+test_copy_enc[sse-kms-sse-kms-STANDARD-STANDARD-1] | Has no KMS in this set-up
+test_copy_enc[sse-kms-sse-kms-STANDARD-STANDARD-8388608] | Has no KMS in this set-up
+test_copy_enc[sse-kms-sse-s3-STANDARD-STANDARD-1024] | Has no KMS in this set-up
+test_copy_enc[sse-kms-sse-s3-STANDARD-STANDARD-1048576] | Has no KMS in this set-up
+test_copy_enc[sse-kms-sse-s3-STANDARD-STANDARD-1] | Has no KMS in this set-up
+test_copy_enc[sse-kms-sse-s3-STANDARD-STANDARD-8388608] | Has no KMS in this set-up
+test_copy_enc[sse-s3-sse-kms-STANDARD-STANDARD-1024] | Has no KMS in this set-up
+test_copy_enc[sse-s3-sse-kms-STANDARD-STANDARD-1048576] | Has no KMS in this set-up
+test_copy_enc[sse-s3-sse-kms-STANDARD-STANDARD-1] | Has no KMS in this set-up
+test_copy_enc[sse-s3-sse-kms-STANDARD-STANDARD-8388608] | Has no KMS in this set-up
+test_copy_part_enc[sse-c-sse-kms-STANDARD-STANDARD-8388608] | Has no KMS in this set-up
+test_copy_part_enc[sse-kms-sse-kms-STANDARD-STANDARD-8388608] | Has no KMS in this set-up
+test_copy_part_enc[sse-kms-sse-s3-STANDARD-STANDARD-8388608] | Has no KMS in this set-up
+test_copy_part_enc[sse-s3-sse-kms-STANDARD-STANDARD-8388608] | Has no KMS in this set-up
+test_sse_kms_default_post_object_authenticated_request | Has no KMS in this set-up
+test_sse_kms_default_upload_1b | Has no KMS in this set-up
+test_sse_kms_default_upload_1kb | Has no KMS in this set-up
+test_sse_kms_default_upload_1mb | Has no KMS in this set-up
+test_sse_kms_default_upload_8mb | Has no KMS in this set-up
+test_sse_kms_method_head | Has no KMS in this set-up
+test_sse_kms_multipart_invalid_chunks_1 | Has no KMS in this set-up
+test_sse_kms_multipart_invalid_chunks_2 | Has no KMS in this set-up
+test_sse_kms_multipart_upload | Has no KMS in this set-up
+test_sse_kms_post_object_authenticated_request | Has no KMS in this set-up
+test_sse_kms_present | Has no KMS in this set-up
+test_sse_kms_transfer_13b | Has no KMS in this set-up
+test_sse_kms_transfer_1MB | Has no KMS in this set-up
+test_sse_kms_transfer_1b | Has no KMS in this set-up
+test_sse_kms_transfer_1kb | Has no KMS in this set-up
+
+# Access, ceph/s3-tests: 45
+test_bucket_put_bad_canned_acl | Accepts an ACL name that does not exist
+test_bucket_policy_put_obj_kms_noenc | Allows what the policy refuses
+test_bucket_policy_set_condition_operator_end_with_IfExists | Allows what the policy refuses
+test_100_continue | Answers 403 at once to an unsigned write into a public bucket
+test_head_object_404_with_policy_prefix | Answers 403 for a missing object that a policy lets everyone list
+test_block_public_object_canned_acls | Does not enforce the public access block
+test_block_public_put_bucket_acls | Does not enforce the public access block
+test_bucket_acl_revoke_all | Does not implement ACL documents or ownership controls
+test_bucket_create_delete_bucket_ownership | Does not implement ACL documents or ownership controls
+test_access_bucket_private_object_private | Has one account in this set-up, and the test needs a second one that is refused
+test_access_bucket_private_object_publicread | Has one account in this set-up, and the test needs a second one that is refused
+test_access_bucket_private_object_publicreadwrite | Has one account in this set-up, and the test needs a second one that is refused
+test_access_bucket_private_objectv2_private | Has one account in this set-up, and the test needs a second one that is refused
+test_access_bucket_private_objectv2_publicread | Has one account in this set-up, and the test needs a second one that is refused
+test_access_bucket_private_objectv2_publicreadwrite | Has one account in this set-up, and the test needs a second one that is refused
+test_access_bucket_publicread_object_private | Has one account in this set-up, and the test needs a second one that is refused
+test_access_bucket_publicread_object_publicread | Has one account in this set-up, and the test needs a second one that is refused
+test_access_bucket_publicread_object_publicreadwrite | Has one account in this set-up, and the test needs a second one that is refused
+test_access_bucket_publicreadwrite_object_private | Has one account in this set-up, and the test needs a second one that is refused
+test_access_bucket_publicreadwrite_object_publicread | Has one account in this set-up, and the test needs a second one that is refused
+test_access_bucket_publicreadwrite_object_publicreadwrite | Has one account in this set-up, and the test needs a second one that is refused
+test_bucket_create_exists_nonowner | Has one account in this set-up, and the test needs a second one that is refused
+test_bucket_policy_get_obj_acl_existing_tag | Has one account in this set-up, and the test needs a second one that is refused
+test_bucket_policy_get_obj_existing_tag | Has one account in this set-up, and the test needs a second one that is refused
+test_bucket_policy_get_obj_tagging_existing_tag | Has one account in this set-up, and the test needs a second one that is refused
+test_bucket_policy_multipart | Has one account in this set-up, and the test needs a second one that is refused
+test_bucket_policy_put_obj_copy_source | Has one account in this set-up, and the test needs a second one that is refused
+test_bucket_policy_put_obj_copy_source_meta | Has one account in this set-up, and the test needs a second one that is refused
+test_bucket_policy_put_obj_request_obj_tag | Has one account in this set-up, and the test needs a second one that is refused
+test_bucket_policy_put_obj_tagging_existing_tag | Has one account in this set-up, and the test needs a second one that is refused
+test_bucket_policy_upload_part_copy | Has one account in this set-up, and the test needs a second one that is refused
+test_ignore_public_acls | Has one account in this set-up, and the test needs a second one that is refused
+test_object_copy_not_owned_bucket | Has one account in this set-up, and the test needs a second one that is refused
+test_bucket_list_objects_anonymous | Refuses requests without a signature, although an ACL allows them
+test_bucket_listv2_objects_anonymous | Refuses requests without a signature, although an ACL allows them
+test_object_anon_put_write_access | Refuses requests without a signature, although an ACL allows them
+test_object_raw_get | Refuses requests without a signature, although an ACL allows them
+test_object_raw_get_bucket_acl | Refuses requests without a signature, although an ACL allows them
+test_object_raw_get_bucket_gone | Refuses requests without a signature, although an ACL allows them
+test_object_raw_get_object_gone | Refuses requests without a signature, although an ACL allows them
+test_post_object_anonymous_request | Refuses requests without a signature, although an ACL allows them
+test_post_object_set_invalid_success_code | Refuses requests without a signature, although an ACL allows them
+test_post_object_set_success_code | Refuses requests without a signature, although an ACL allows them
+test_post_object_success_redirect_action | Refuses requests without a signature, although an ACL allows them
+test_post_object_tags_anonymous_request | Refuses requests without a signature, although an ACL allows them
+
+# Records that differ in what they do: 248. The first difference is named.
+TestS3::test_user_metadata_rfc2047_encoded | PutObject answers InvalidArgument
+TestS3::test_delete_bucket_with_content | list-buckets.Buckets: AWS [{"BucketArn": "arn:<partition>:s3:::<bucket-name:2>", "CreationDate": "datetime", "Name": "<b
+TestS3::test_system_metadata_with_unicode | get-object.CacheControl: AWS "\u00c3\u0084M\u00c3\u0084Z\u00c3\u0095\u00c3\u0091 S3", server "nothing"
+TestS3::test_object_with_slashes_in_key[False] | Accepts a request that AWS refuses
+TestS3::test_user_metadata_rfc2047_bad_b64_encoded | PutObject answers InvalidArgument
+TestS3::test_put_get_object_special_character[test key//] | PutObject answers InvalidArgument
+TestS3::test_copy_object_special_character | PutObject answers InvalidArgument
+TestS3::test_get_object_attributes | object-attrs-multiparts-2-parts.ObjectParts.IsTruncated: AWS "nothing", server false
+TestS3::test_multipart_and_list_parts | list-all-uploads.KeyMarker: AWS "", server "nothing"
+TestS3::test_multipart_complete_multipart_too_small | complete-exc-no-parts.Error.Code: AWS "InvalidRequest", server "MalformedXML"
+TestS3::test_multipart_no_such_upload | complete-exc.Error.Code: AWS "NoSuchUpload", server "MalformedXML"
+TestS3::test_get_object_attributes_versioned | deleted-object-attrs.Error.Key: AWS "key-attrs-versioned", server "nothing"
+TestS3::test_create_bucket_with_eu_location_constraint_raises | eu-location-constraint-error.Error.Code: AWS "IllegalLocationConstraintException", server "InvalidLocationConstraint"
+TestS3::test_create_bucket_with_eu_location_constraint | CreateBucket answers InvalidLocationConstraint
+TestS3::test_get_bucket_policy_invalid_account_id[0000] | get-bucket-policy-invalid-bucket-owner.Error.Code: AWS "InvalidBucketOwnerAWSAccountID", server "AccessDenied"
+TestS3::test_get_bucket_policy | GetBucketPolicy answers AccessDenied
+TestS3::test_get_bucket_policy_invalid_account_id[abcd] | get-bucket-policy-invalid-bucket-owner.Error.Code: AWS "InvalidBucketOwnerAWSAccountID", server "AccessDenied"
+TestS3::test_create_bucket_with_invalid_location_constraint[eu-west-1-bar] | eu-west-1-location-constraint-bar-error.Error.Code: AWS "IllegalLocationConstraintException", server "InvalidLocationCon
+TestS3::test_get_bucket_policy_invalid_account_id[aa000000000$] | get-bucket-policy-invalid-bucket-owner.Error.Code: AWS "InvalidBucketOwnerAWSAccountID", server "AccessDenied"
+TestS3::test_put_bucket_policy_expected_bucket_owner | PutBucketPolicy answers AccessDenied
+TestS3::test_get_bucket_policy_invalid_account_id[0000000000020] | get-bucket-policy-invalid-bucket-owner.Error.Code: AWS "InvalidBucketOwnerAWSAccountID", server "AccessDenied"
+TestS3::test_put_bucket_policy_invalid_account_id[0000000000020] | put-bucket-policy-invalid-bucket-owner.Error.Code: AWS "InvalidBucketOwnerAWSAccountID", server "AccessDenied"
+TestS3::test_put_bucket_policy_invalid_account_id[abcd] | put-bucket-policy-invalid-bucket-owner.Error.Code: AWS "InvalidBucketOwnerAWSAccountID", server "AccessDenied"
+TestS3::test_put_bucket_policy_invalid_account_id[aa000000000$] | put-bucket-policy-invalid-bucket-owner.Error.Code: AWS "InvalidBucketOwnerAWSAccountID", server "AccessDenied"
+TestS3::test_put_bucket_policy_invalid_account_id[0000] | put-bucket-policy-invalid-bucket-owner.Error.Code: AWS "InvalidBucketOwnerAWSAccountID", server "AccessDenied"
+TestS3::test_delete_bucket_policy_expected_bucket_owner | DeleteBucketPolicy answers AccessDenied
+TestS3::test_s3_copy_tagging_directive[COPY] | CopyObject answers InvalidRequest
+TestS3::test_s3_copy_tagging_directive_versioned[COPY] | CopyObject answers InvalidRequest
+TestS3::test_get_object_after_deleted_in_versioned_bucket | get-object-after-delete.Error.Key: AWS "my-key", server "nothing"
+TestS3::test_s3_copy_tagging_directive[None] | CopyObject answers InvalidRequest
+TestS3::test_s3_copy_tagging_directive_versioned[None] | CopyObject answers InvalidRequest
+TestS3::test_s3_copy_object_in_place | copy-object-in-place-with-storage-class.CopyObjectResult.ChecksumCRC32: AWS "nothing", server "MzVIGw=="
+TestS3::test_s3_copy_object_in_place_versioned | KeyError: 'VersionId'
+TestS3::test_s3_copy_object_in_place_suspended_only | KeyError: 'VersionId'
+TestS3::test_s3_copy_object_storage_class | PutObject answers InvalidStorageClass
+TestS3::test_copy_in_place_with_bucket_encryption | CopyObject answers InvalidRequest
+TestS3::test_s3_copy_object_in_place_website_redirect_location | CopyObject answers InvalidRequest
+TestS3::test_s3_copy_object_with_checksum[CRC32C] | copy-object-to-dest-keep-checksum.CopyObjectResult.ChecksumCRC32: AWS "nothing", server "MzVIGw=="
+TestS3::test_s3_copy_object_with_checksum[SHA1] | copy-object-to-dest-keep-checksum.CopyObjectResult.ChecksumCRC32: AWS "nothing", server "MzVIGw=="
+TestS3::test_s3_copy_object_with_checksum[SHA256] | copy-object-to-dest-keep-checksum.CopyObjectResult.ChecksumCRC32: AWS "nothing", server "MzVIGw=="
+TestS3::test_s3_copy_object_with_checksum[CRC64NVME] | object-attrs-after-copy.Checksum.ChecksumCRC32: AWS "nothing", server "MzVIGw=="
+TestS3::test_s3_multipart_upload_acls | permission-acl-key2.Grants: AWS [{"Grantee": {"ID": "<owner-id:1>", "Type": "CanonicalUser"}, "Permission": "FULL_CONTRO
+TestS3::test_s3_object_acl | PutObjectAcl answers NotImplemented
+TestS3::test_s3_object_acl_exceptions | Accepts a request that AWS refuses
+TestS3::test_different_location_constraint | CreateBucket answers InvalidLocationConstraint
+TestS3::test_region_header_exists_outside_us_east_1 | CreateBucket answers InvalidLocationConstraint
+TestS3::test_bucket_operation_between_regions | CreateBucket answers InvalidLocationConstraint
+TestS3::test_get_object_with_anon_credentials | GetObject answers AccessDenied
+TestS3::test_put_object_acl_on_delete_marker | Accepts a request that AWS refuses
+TestS3::test_s3_request_payer_exceptions | wrong-payer-type.Error.Code: AWS "MalformedXML", server "InvalidArgument"
+TestS3::test_bucket_exists | get-bucket-not-exists.Error.BucketName: AWS "bucket-not-exists", server "nothing"
+TestS3::test_s3_uppercase_key_names | wrong-case-key.Error.Key: AWS "camelcasekey", server "nothing"
+TestS3::test_s3_invalid_content_md5 | md5-error-3.Error.Content-MD5: AWS "MTIz", server "nothing"
+TestS3::test_multipart_copy_object_etag | assert '"b972025bc34adf8d76d6d51e93c035cc-1"' != '"b972025bc34adf8d76d6d51e93c035cc-1"'
+TestS3::test_get_object_part | part-doesnt-exist.Error.Code: AWS "InvalidPartNumber", server "InvalidPart"
+TestS3::test_get_object_part_checksum[FULL_OBJECT] | head-object-part.ContentRange: AWS "bytes 0-15/16", server "nothing"
+TestS3::test_get_object_part_checksum[COMPOSITE] | head-object-part.ContentRange: AWS "bytes 0-15/16", server "nothing"
+TestS3::test_create_bucket_with_existing_name | CreateBucket answers InvalidLocationConstraint
+TestS3::test_create_bucket_aws_global | assert 200 == 400
+TestS3::test_bucket_constraint_aws_global[us-west-1] | aws-global-constraint.Error.Code: AWS "IllegalLocationConstraintException", server "InvalidLocationConstraint"
+TestS3::test_create_bucket_head_bucket | DeleteBucket answers NoSuchBucket
+TestS3::test_s3_batch_delete_public_objects_using_requests | PutObject answers AccessDenied
+TestS3::test_complete_multipart_parts_order | complete-multipart-unordered.Error.UploadId: AWS "<upload-id:1>", server "nothing"
+TestS3::test_put_object_storage_class[STANDARD_IA-True] | PutObject answers InvalidStorageClass
+TestS3::test_put_object_storage_class[GLACIER-False] | PutObject answers InvalidStorageClass
+TestS3::test_s3_bucket_acl_exceptions | Accepts a request that AWS refuses
+TestS3::test_s3_bucket_acl | PutBucketAcl answers NotImplemented
+TestS3::test_put_object_storage_class[GLACIER_IR-True] | PutObject answers InvalidStorageClass
+TestS3::test_put_object_storage_class[INTELLIGENT_TIERING-True] | PutObject answers InvalidStorageClass
+TestS3::test_put_object_storage_class[ONEZONE_IA-True] | PutObject answers InvalidStorageClass
+TestS3::test_s3_inventory_report_crud | PutBucketInventoryConfiguration answers NotImplemented
+TestS3::test_put_object_storage_class[DEEP_ARCHIVE-False] | PutObject answers InvalidStorageClass
+TestS3::test_s3_analytics_configurations | PutBucketAnalyticsConfiguration answers NotImplemented
+TestS3::test_s3_intelligent_tier_config | PutBucketIntelligentTieringConfiguration answers NotImplemented
+TestS3::test_put_bucket_inventory_config_order | PutBucketInventoryConfiguration answers NotImplemented
+TestS3::test_s3_put_inventory_report_exceptions | wrong-destination-arn.Error.Code: AWS "InvalidS3DestinationBucket", server "NotImplemented"
+TestS3PresignedUrl::test_put_url_metadata_with_sig_s3v4[True] | no-meta-headers.Error.AWSAccessKeyId: AWS "<a-w-s-access-key-id:1>", server "nothing"
+TestS3PresignedUrl::test_put_url_metadata_with_sig_s3[True] | response returned 403: <?xml version="1.0" encoding="UTF-8"?>
+TestS3PresignedUrl::test_put_object_with_md5_and_chunk_signature_bad_headers[s3-True] | assert 501 == 403
+TestS3PresignedUrl::test_put_unicode_metadata_with_sig_s3 | assert False
+TestS3PresignedUrl::test_s3_presigned_url_expired[s3] | assert '<Message>Request has expired</Message>' in '<?xml version="1.0" encoding="UTF-8"?>\n<Error><Code>AccessDenied</C
+TestS3DeepArchive::test_s3_get_deep_archive_object_restore | PutObject answers InvalidStorageClass
+TestS3StaticWebsiteHosting::test_website_hosting_no_such_website | assert 403 == 404
+TestS3StaticWebsiteHosting::test_website_hosting_http_methods | assert 501 == 405
+TestS3StaticWebsiteHosting::test_website_hosting_index_lookup | assert 403 == 200
+TestS3StaticWebsiteHosting::test_website_hosting_404 | assert 403 == 404
+TestS3StaticWebsiteHosting::test_validate_website_configuration | invalid-website-conf-0.Error.Code: AWS "InvalidArgument", server "MalformedXML"
+TestS3BucketLifecycle::test_delete_bucket_lifecycle_configuration | get-bucket-lifecycle-conf.TransitionDefaultMinimumObjectSize: AWS "all_storage_classes_128K", server "nothing"
+TestS3BucketLifecycle::test_delete_lifecycle_configuration_on_bucket_deletion | get-bucket-lifecycle-conf.TransitionDefaultMinimumObjectSize: AWS "all_storage_classes_128K", server "nothing"
+TestS3BucketLifecycle::test_put_bucket_lifecycle_conf_exc | Accepts a request that AWS refuses
+TestS3BucketLifecycle::test_bucket_lifecycle_configuration_date | get-bucket-lifecycle-conf.TransitionDefaultMinimumObjectSize: AWS "all_storage_classes_128K", server "nothing"
+TestS3BucketLifecycle::test_bucket_lifecycle_configuration_object_expiry | get-bucket-lifecycle-conf.TransitionDefaultMinimumObjectSize: AWS "all_storage_classes_128K", server "nothing"
+TestS3BucketLifecycle::test_bucket_lifecycle_configuration_object_expiry_versioned | assert 'Expiration' not in {'ResponseMetadata': {'RequestId': 'a5b0f87b-5cda-424a-bd76-24a2c304c367', 'HostId': '74FA380
+TestS3PresignedUrl::test_s3_put_presigned_url_missing_sig_param[s3] | missing-param-exception.Error.Code: AWS "AccessDenied", server "AuthorizationQueryParametersError"
+TestS3BucketLifecycle::test_object_expiry_after_bucket_lifecycle_configuration | get-bucket-lifecycle-conf.TransitionDefaultMinimumObjectSize: AWS "all_storage_classes_128K", server "nothing"
+TestS3BucketLifecycle::test_bucket_lifecycle_multiple_rules | get-bucket-lifecycle-conf.TransitionDefaultMinimumObjectSize: AWS "all_storage_classes_128K", server "nothing"
+TestS3BucketLifecycle::test_lifecycle_expired_object_delete_marker | get-bucket-lifecycle-conf.TransitionDefaultMinimumObjectSize: AWS "all_storage_classes_128K", server "nothing"
+TestS3BucketLifecycle::test_s3_transition_default_minimum_object_size | default.TransitionDefaultMinimumObjectSize: AWS "all_storage_classes_128K", server "nothing"
+TestS3BucketLifecycle::test_bucket_lifecycle_object_size_rules | get-bucket-lifecycle-conf.TransitionDefaultMinimumObjectSize: AWS "all_storage_classes_128K", server "nothing"
+TestS3ObjectLockRetention::test_s3_object_retention_exc | update-retention-bad-value.Error.Code: AWS "MalformedXML", server "AccessDenied"
+TestS3ObjectLockRetention::test_object_lock_delete_markers | get-object-retention-delete-marker.Error.Method: AWS "GET", server "nothing"
+TestS3ObjectLockRetention::test_s3_object_retention_compliance_mode | delete-locked-1.Error.Message: AWS "Access Denied because object protected by object lock.", server "Object is under COM
+TestS3ObjectLockRetention::test_s3_object_lock_mode_validation | put-obj-locked-error-no-retain-date.Error.Code: AWS "InvalidArgument", server "InvalidRequest"
+TestS3ObjectLockLegalHold::test_put_get_object_legal_hold | get-legal-hold-unset.Error.Message: AWS "The specified object does not have a ObjectLock configuration", server "The spe
+TestS3ObjectLockLegalHold::test_put_object_legal_hold_exc | put-object-legal-hold-no-key.Error.Code: AWS "NoSuchKey", server "InternalError"
+TestS3ObjectLockLegalHold::test_delete_locked_object | delete-object-locked.Error.Message: AWS "Access Denied because object protected by object lock.", server "Object has a l
+TestS3BucketLogging::test_put_bucket_logging_accept_wrong_grants | DeleteBucketOwnershipControls answers NotImplemented
+TestS3BucketLogging::test_put_bucket_logging_wrong_target | CreateBucket answers InvalidLocationConstraint
+TestS3BucketLogging::test_put_bucket_logging_cross_locations | CreateBucket answers InvalidLocationConstraint
+TestS3PresignedPost::test_post_request_malformed_policy[s3v4] | KeyError: 'SignatureProvided'
+TestS3PresignedPost::test_post_request_missing_signature[s3] | exception-missing-signature.Error.Code: AWS "InvalidArgument", server "AccessDenied"
+TestS3PresignedPost::test_post_request_missing_signature[s3v4] | exception-missing-signature.Error.Code: AWS "InvalidArgument", server "AccessDenied"
+TestS3PresignedPost::test_post_request_missing_fields[s3] | exception-missing-fields.Error.Code: AWS "InvalidArgument", server "InvalidRequest"
+TestS3PresignedPost::test_post_request_missing_fields[s3v4] | exception-no-sig-related-fields.Error.Code: AWS "AccessDenied", server "InvalidPolicyDocument"
+TestS3PresignedPost::test_post_object_with_tags[single] | get-tagging.TagSet: AWS [{"Key": "TagName", "Value": "TagValue"}], server []
+TestS3PresignedPost::test_post_object_with_tags[list] | get-tagging.TagSet: AWS [{"Key": "TagName", "Value": "TagValue"}, {"Key": "TagName2", "Value": "TagValue2"}], server []
+TestS3PresignedPost::test_post_object_with_tags[notxml] | assert 204 == 400
+TestS3PresignedPost::test_post_object_with_unicode_metadata | assert 400 == 201
+TestS3PresignedPost::test_post_object_with_storage_class | assert 400 == 204
+TestS3PresignedPost::test_post_object_with_wrong_content_type | assert 501 == 412
+TestS3PresignedPost::test_post_object_default_checksum | assert 'x-amz-checksum-crc64nvme' in {'x-rustfs-effective-ec-block-size': '1048576', 'x-request-id': '107c2382-d965-4638
+TestS3PresignedPost::test_post_object_with_file_as_string | list-objects.Contents[0].ChecksumAlgorithm: AWS ["CRC64NVME"], server "nothing"
+TestS3PresignedPost::test_post_object_policy_conditions_validation_eq | assert 400 == 403
+TestS3PresignedPost::test_post_object_policy_validation_size | assert 400 == 204
+TestS3SSECEncryption::test_put_object_lifecycle_with_sse_c | get-obj-attrs-sse-c.ETag: AWS "b84c1aee7b2787381547d4277d117b01", server "51a168d1381a82eb6d1fcd6c4587e56c"
+TestS3SSECEncryption::test_put_object_validation_sse_c | put-obj-sse-c-bad-md5.Error.Code: AWS "InvalidArgument", server "InvalidRequest"
+TestS3SSECEncryption::test_object_retrieval_sse_c | get-obj-sse-c-no-md5.Error.Code: AWS "AccessDenied", server "InvalidRequest"
+TestS3SSECEncryption::test_copy_object_with_sse_c | copy-obj-sse-c.CopyObjectResult.ETag: AWS "\"5e04d65f8c04ad2392df8d14c98443a5\"", server "\"a5299ad6fd0cac6e1dc6411103e6
+TestS3SSECEncryption::test_multipart_upload_sse_c | list-parts.Parts[0].ChecksumCRC32: AWS "nothing", server "NRU+Sw=="
+TestS3SSECEncryption::test_multipart_upload_sse_c_validation | mpu-sse-c-upload-part-no-sse-c.Error.Message: AWS "The multipart upload initiate requested encryption. Subsequent part r
+TestS3SSECEncryption::test_sse_c_with_versioning | put-obj-sse-c-version-1.ETag: AWS "\"5e8209fe441f4c01aa50431ca1dbbc59\"", server "\"ec6140021371e974b1462753083e285b\""
+TestS3SSECEncryption::test_put_object_default_checksum_with_sse_c | head-obj-sse-c.ETag: AWS "\"a5d8837e2a881c286b90c0586f2869de\"", server "\"18b810fcc243b2153fb78c1a2c63048e\""
+TestS3PutObjectChecksum::test_put_object_checksum[CRC32] | put-wrong-checksum-no-b64.Error.Code: AWS "InvalidRequest", server "BadDigest"
+TestS3PutObjectChecksum::test_put_object_checksum[CRC32C] | put-wrong-checksum-no-b64.Error.Code: AWS "InvalidRequest", server "BadDigest"
+TestS3PutObjectChecksum::test_put_object_checksum[SHA1] | put-wrong-checksum-no-b64.Error.Code: AWS "InvalidRequest", server "BadDigest"
+TestS3PutObjectChecksum::test_put_object_checksum[SHA256] | put-wrong-checksum-no-b64.Error.Code: AWS "InvalidRequest", server "BadDigest"
+TestS3PutObjectChecksum::test_put_object_checksum[CRC64NVME] | put-wrong-checksum-no-b64.Error.Code: AWS "InvalidRequest", server "BadDigest"
+TestS3PutObjectChecksum::test_s3_get_object_checksum[CRC32] | head-object-with-checksum.ChecksumCRC32: AWS "lVk/nw==", server "nothing"
+TestS3PutObjectChecksum::test_s3_get_object_checksum[CRC32C] | head-object-with-checksum.ChecksumCRC32C: AWS "Fz3epA==", server "nothing"
+TestS3PutObjectChecksum::test_s3_get_object_checksum[SHA1] | head-object-with-checksum.ChecksumSHA1: AWS "jbXkHAsXUrubtL3dqDQ4w+7WXc0=", server "nothing"
+TestS3PresignedPost::test_post_request_malformed_policy[s3] | KeyError: 'SignatureProvided'
+TestS3PutObjectChecksum::test_s3_get_object_checksum[SHA256] | head-object-with-checksum.ChecksumSHA256: AWS "1YQo81vx2VFUl0q5ccWISq8AkSBQQ0WO80S82TmfdIQ=", server "nothing"
+TestS3PutObjectChecksum::test_s3_get_object_checksum[None] | head-object-with-checksum.ChecksumCRC32: AWS "lVk/nw==", server "nothing"
+TestS3PutObjectChecksum::test_s3_checksum_no_algorithm | put-2-checksums.Error.Code: AWS "InvalidRequest", server "BadDigest"
+TestS3MultipartUploadChecksum::test_complete_multipart_parts_checksum_composite[CRC32] | Accepts a request that AWS refuses
+TestS3PutObjectChecksum::test_s3_checksum_no_automatic_sdk_calculation | assert False
+TestS3MultipartUploadChecksum::test_complete_multipart_parts_checksum_composite[SHA1] | Accepts a request that AWS refuses
+TestS3MultipartUploadChecksum::test_complete_multipart_parts_checksum_composite[CRC32C] | Accepts a request that AWS refuses
+TestS3MultipartUploadChecksum::test_complete_multipart_parts_checksum_composite[SHA256] | Accepts a request that AWS refuses
+TestS3MultipartUploadChecksum::test_multipart_checksum_type_compatibility[COMPOSITE-CRC64NVME] | Exception: No state for create-mpu-checksum recorded. Please (re-)generate the snapshot for this test.
+TestS3MultipartUploadChecksum::test_multipart_checksum_type_compatibility[FULL_OBJECT-SHA1] | create-mpu-checksum-exc.Error.Code: AWS "InvalidRequest", server "InvalidArgument"
+TestS3MultipartUploadChecksum::test_multipart_checksum_type_compatibility[FULL_OBJECT-SHA256] | create-mpu-checksum-exc.Error.Code: AWS "InvalidRequest", server "InvalidArgument"
+TestS3MultipartUploadChecksum::test_multipart_upload_part_checksum_exception[CRC32C] | put-wrong-checksum-no-b64.Error.Code: AWS "InvalidRequest", server "BadDigest"
+TestS3MultipartUploadChecksum::test_multipart_upload_part_checksum_exception[CRC32] | put-wrong-checksum-no-b64.Error.Code: AWS "InvalidRequest", server "BadDigest"
+TestS3MultipartUploadChecksum::test_multipart_upload_part_checksum_exception[SHA1] | put-wrong-checksum-no-b64.Error.Code: AWS "InvalidRequest", server "BadDigest"
+TestS3MultipartUploadChecksum::test_multipart_upload_part_checksum_exception[SHA256] | put-wrong-checksum-no-b64.Error.Code: AWS "InvalidRequest", server "BadDigest"
+TestS3MultipartUploadChecksum::test_multipart_parts_checksum_exceptions_composite | Accepts a request that AWS refuses
+TestS3MultipartUploadChecksum::test_multipart_upload_part_checksum_exception[CRC64NVME] | put-wrong-checksum-no-b64.Error.Code: AWS "InvalidRequest", server "BadDigest"
+TestS3MultipartUploadChecksum::test_complete_multipart_parts_checksum_full_object[CRC32C] | get-object-attrs.ObjectParts.IsTruncated: AWS "nothing", server false
+TestS3MultipartUploadChecksum::test_multipart_parts_checksum_exceptions_full_object | Accepts a request that AWS refuses
+TestS3MultipartUploadChecksum::test_complete_multipart_parts_checksum_default | Accepts a request that AWS refuses
+TestS3ObjectLockRetention::test_bucket_config_default_retention | put-object-with-lock-no-date.Error.Code: AWS "InvalidArgument", server "InvalidRequest"
+TestS3MultipartUploadChecksum::test_complete_multipart_parts_checksum_full_object_default | get-object-attrs.ObjectParts.IsTruncated: AWS "nothing", server false
+TestS3MultipartUploadChecksum::test_multipart_upload_part_copy_checksum[COMPOSITE] | get-object-attrs.Checksum.ChecksumCRC32C: AWS "F9bAnw==", server "F9bAnw==-1"
+TestS3MultipartUploadChecksum::test_multipart_upload_part_copy_checksum[FULL_OBJECT] | get-object-attrs.ObjectParts.IsTruncated: AWS "nothing", server false
+TestS3BucketCRUD::test_delete_bucket_with_objects | delete-with-obj.Error.BucketName: AWS "<bucket-name:1>", server "nothing"
+TestS3BucketCRUD::test_delete_versioned_bucket_with_objects | delete-with-obj-and-delete-marker.Error.BucketName: AWS "<bucket-name:1>", server "nothing"
+TestS3ObjectCRUD::test_delete_object | delete-nonexistent-object-versionid.Error.ArgumentName: AWS "versionId", server "nothing"
+TestS3ObjectCRUD::test_delete_object_versioned | KeyError: 'allow'
+TestS3ObjectCRUD::test_delete_objects | delete-object-wrong-version-id.Errors[0].Message: AWS "The specified version does not exist.", server "invalid character
+TestS3ObjectCRUD::test_delete_objects_versioned | delete-objects-wrong-version-id.Errors[0].Message: AWS "The specified version does not exist.", server "invalid characte
+TestS3ObjectCRUD::test_get_object_with_version_unversioned_bucket | get-obj-with-version.Error.ArgumentName: AWS "versionId", server "nothing"
+TestS3ObjectCRUD::test_get_object_range | get--15.ChecksumCRC32: AWS "poTHxg==", server "nothing"
+TestS3Multipart::test_upload_part_copy_range | upload-part-copy-range-exc--15.Error.ArgumentName: AWS "x-amz-copy-source-range", server "nothing"
+TestS3Multipart::test_upload_part_copy_with_copy_source_if_modified_since_in_future_success | UploadPartCopy answers PreconditionFailed
+TestS3BucketVersioning::test_bucket_versioning_crud | Accepts a request that AWS refuses
+TestS3BucketEncryption::test_s3_default_bucket_encryption | GetBucketEncryption answers ServerSideEncryptionConfigurationNotFoundError
+TestS3BucketVersioning::test_object_version_id_format | assert 36 == 32
+TestS3BucketObjectTagging::test_create_bucket_with_tags | GetBucketTagging answers NoSuchTagSet
+TestS3BucketObjectTagging::test_bucket_tagging_crud | put-bucket-tags.ResponseMetadata.HTTPStatusCode: AWS 204, server 200
+TestS3BucketObjectTagging::test_create_bucket_with_empty_tags | create-bucket-with-empty-tags.Location: AWS "/<bucket-name:1>", server "<location:1>"
+TestS3BucketObjectTagging::test_create_bucket_with_tags_exc | Accepts a request that AWS refuses
+TestS3BucketObjectTagging::test_create_bucket_with_tags_us_east_1_idempotency | GetBucketTagging answers NoSuchTagSet
+TestS3BucketObjectTagging::test_object_tagging_exc | put-obj-duplicate-tagging.Error.Code: AWS "InvalidArgument", server "InvalidTag"
+TestS3BucketObjectTagging::test_put_bucket_tagging_none_value | PutBucketTagging answers MalformedXML
+TestS3BucketObjectTagging::test_put_object_tagging_none_value | PutObjectTagging answers MalformedXML
+TestS3BucketObjectTagging::test_object_tagging_versioned | KeyError: 'VersionId'
+TestS3BucketObjectTagging::test_tagging_validation | Accepts a request that AWS refuses
+TestS3ObjectLock::test_delete_object_with_no_locking | Accepts a request that AWS refuses
+TestS3BucketOwnershipControls::test_crud_bucket_ownership_controls | GetBucketOwnershipControls answers NotImplemented
+TestS3BucketOwnershipControls::test_bucket_ownership_controls_exc | GetBucketOwnershipControls answers NotImplemented
+TestS3BucketPolicy::test_bucket_policy_crud | DeleteBucketOwnershipControls answers NotImplemented
+TestS3PublicAccessBlock::test_crud_public_access_block | GetPublicAccessBlock answers NoSuchPublicAccessBlockConfiguration
+TestS3BucketPolicy::test_bucket_policy_exc | DeleteBucketOwnershipControls answers NotImplemented
+TestS3BucketAccelerateConfiguration::test_bucket_acceleration_configuration_exc | put-bucket-accelerate-config-dot-bucket.Error.Code: AWS "InvalidRequest", server "MalformedXML"
+TestS3ObjectWritePrecondition::test_put_object_if_none_match | put-obj-if-none-match.Error.Condition: AWS "If-None-Match", server "nothing"
+TestS3ObjectWritePrecondition::test_put_object_if_none_match_validation | put-obj-if-none-match-bad-value.Error.Header: AWS "If-None-Match", server "nothing"
+TestS3ObjectWritePrecondition::test_multipart_if_none_match_with_delete | Accepts a request that AWS refuses
+TestS3ObjectWritePrecondition::test_multipart_if_none_match_with_put | complete-multipart-if-none-match-put-during.Error.Condition: AWS "If-None-Match", server "nothing"
+TestS3BucketEncryption::test_s3_default_bucket_encryption_exc | put-bucket-enc-no-bucket.Error.Code: AWS "NoSuchBucket", server "MalformedXML"
+TestS3ObjectWritePrecondition::test_put_object_if_none_match_versioned_bucket | put-obj-if-none-match.Error.Condition: AWS "If-None-Match", server "nothing"
+TestS3ObjectWritePrecondition::test_put_object_if_match | put-obj-if-match-key-not-exists.Error.Key: AWS "test-precondition", server "nothing"
+TestS3ObjectWritePrecondition::test_put_object_if_match_validation | put-obj-if-match-star-value.Error.Code: AWS "NotImplemented", server "NoSuchKey"
+TestS3ObjectWritePrecondition::test_multipart_if_match_with_put | Accepts a request that AWS refuses
+TestS3ObjectWritePrecondition::test_multipart_if_match_with_delete | Accepts a request that AWS refuses
+TestS3ObjectWritePrecondition::test_multipart_if_match_with_put_identical | Accepts a request that AWS refuses
+TestS3ObjectWritePrecondition::test_put_object_if_match_and_if_none_match_validation | put-obj-both-precondition.Error.Code: AWS "NotImplemented", server "NoSuchKey"
+TestS3ObjectWritePrecondition::test_copy_object_if_none_match | copy-obj-if-none-match-fail.Error.Condition: AWS "If-None-Match", server "nothing"
+TestS3ObjectWritePrecondition::test_copy_object_if_match | copy-obj-if-match-fail-no-object.Error.Key: AWS "non-existent-key", server "nothing"
+TestS3ObjectWritePrecondition::test_copy_object_precondition_write_validation | copy-obj-if-match-star.Error.Code: AWS "NotImplemented", server "NoSuchKey"
+TestS3ObjectWritePrecondition::test_copy_object_if_none_match_versioned_bucket | copy-obj-if-none-match-fail.Error.Condition: AWS "If-None-Match", server
+TestS3MetricsConfiguration::test_list_bucket_metrics_configurations | PutBucketMetricsConfiguration answers NotImplemented
+TestS3MetricsConfiguration::test_put_bucket_metrics_configuration | PutBucketMetricsConfiguration answers NotImplemented
+TestS3MetricsConfiguration::test_overwrite_bucket_metrics_configuration | PutBucketMetricsConfiguration answers NotImplemented
+TestS3MetricsConfiguration::test_list_bucket_metrics_configurations_paginated | PutBucketMetricsConfiguration answers NotImplemented
+TestS3MetricsConfiguration::test_get_bucket_metrics_configuration | PutBucketMetricsConfiguration answers NotImplemented
+TestS3MetricsConfiguration::test_get_bucket_metrics_configuration_not_exist | get_bucket_metrics_configuration.Error.Code: AWS "NoSuchConfiguration", server "NotImplemented"
+TestS3MetricsConfiguration::test_delete_metrics_configuration | PutBucketMetricsConfiguration answers NotImplemented
+TestS3MetricsConfiguration::test_delete_metrics_configuration_twice | PutBucketMetricsConfiguration answers NotImplemented
+TestS3DeletePrecondition::test_delete_object_if_match_modified_non_express | Accepts a request that AWS refuses
+TestS3DeletePrecondition::test_delete_object_if_match_size_non_express | Accepts a request that AWS refuses
+TestS3DeletePrecondition::test_delete_object_if_match_all_non_express | delete-obj-if-match-all.Error.Code: AWS "NotImplemented", server "PreconditionFailed"
+TestS3Cors::test_cors_http_options_non_existent_bucket | xml.parsers.expat.ExpatError: no element found: line 1, column 0
+TestS3Cors::test_cors_options_match_partial_origin | options_match_partial_origin.Headers.access-control-allow-credentials: AWS "true", server "nothing"
+TestS3Cors::test_cors_http_options_no_config | xml.parsers.expat.ExpatError: no element found: line 1, column 0
+TestS3Cors::test_cors_match_origins | opt-no-origin.Body: AWS {"Error": {"Code": "BadRequest", "HostId": "<x-amz-id-2:1>", "Message": "Insufficient informatio
+TestS3Cors::test_cors_options_fails_partial_origin | options_fails_partial_origin.Body: AWS {"Error": {"Code": "AccessForbidden", "HostId": "<x-amz-id-2:1>", "Message": "COR
+TestS3Cors::test_cors_match_headers | opt-get.Headers.access-control-allow-credentials: AWS "true", server "nothing"
+TestS3Cors::test_cors_match_methods | get-op.Headers.access-control-allow-credentials: AWS "true", server "nothing"
+TestS3Cors::test_cors_expose_headers | opt-get.Headers.access-control-expose-headers: AWS "x-amz-id-2, x-amz-request-id, x-amz-request-payer", server "nothing"
+TestS3Cors::test_put_cors_default_values | opt-get.Headers.x-amz-id-2: AWS "<x-amz-id-2:1>", server "nothing"
+TestS3ListBuckets::test_list_buckets_by_bucket_region | CreateBucket answers InvalidLocationConstraint
+TestS3ListObjects::test_list_objects_with_prefix[%2F] | list-objects.Delimiter: AWS "%252F", server "%2F"
+TestS3ListObjectsV2::test_list_objects_v2_continuation_start_after | Accepts a request that AWS refuses
+TestS3ListObjectsV2::test_list_objects_v2_continuation_token_safe_chars | PutObject answers InvalidArgument
+TestS3ListObjectsV2::test_list_ops_encoding_type_validation[list_objects_v2] | Accepts a request that AWS refuses
+TestS3ListObjectsV2::test_list_ops_encoding_type_validation[list_object_versions] | Accepts a request that AWS refuses
+TestS3ListObjectsV2::test_list_ops_encoding_type_validation[list_multipart_uploads] | Accepts a request that AWS refuses
+TestS3ListObjectsV2::test_list_ops_encoding_type_validation[list_objects] | Accepts a request that AWS refuses
+TestS3ListMultipartUploads::test_list_multipart_uploads_marker_common_prefixes | list-multiparts-start.KeyMarker: AWS "", server "nothing"
+TestS3ListMultipartUploads::test_list_multiparts_next_marker | Accepts a request that AWS refuses
+TestS3ListParts::test_list_parts_pagination | list-parts-1.Parts[0].ChecksumCRC32: AWS "nothing", server "rfPzYw=="
+TestS3ListMultipartUploads::test_list_multiparts_with_prefix_and_delimiter | list-multiparts-no-encoding.ListMultipartUploadsResult.KeyMarker: AWS null, server "nothing"
+TestS3CopySourcePreconditions::test_s3_copy_object_preconditions | CopyObject answers PreconditionFailed
+TestS3CopySourcePreconditions::test_s3_copy_object_if_source_modified_since_versioned | copy-if-modified-since-last-modified.Error.Condition: AWS "x-amz-copy-source-If-Modified-Since", server "nothing"
+TestS3ListParts::test_list_parts_via_object_attrs_pagination | get-object-attrs-all.ObjectParts.PartNumberMarker: AWS 0, server "nothing"
+TestS3ListParts::test_list_parts_empty_part_number_marker | ListParts answers InvalidArgument
+TestS3CopySourcePreconditions::test_s3_copy_object_if_source_unmodified_since_versioned | copy-past-if-unmodified-since.Error.Condition: AWS "x-amz-copy-source-If-Unmodified-Since", server "nothing"
+
+# Records that differ only in fields of nearly every answer: 105. ServerSideEncryption AES256 and the default checksum
+# CRC64NVME are missing, the default ContentType is application/octet-stream and not binary/octet-stream, and DisplayName,
+# DeleteMarker false or RequestCharged are added.
+TestS3::test_put_and_get_object_with_content_language_disposition
+TestS3::test_s3_put_more_than_1000_items
+TestS3::test_put_and_get_object_with_utf8_key
+TestS3::test_metadata_header_character_decoding
+TestS3::test_put_get_object_special_character[test@key/]
+TestS3::test_put_get_object_special_character[test%123]
+TestS3::test_put_get_object_special_character[test%percent]
+TestS3::test_upload_file_multipart
+TestS3::test_put_get_object_special_character[test key/]
+TestS3::test_put_get_object_special_character[file%2Fname]
+TestS3::test_put_get_object_special_character[a/%F0%9F%98%80/]
+TestS3::test_put_get_object_special_character[test%123/]
+TestS3::test_multipart_with_unicode_character_location
+TestS3::test_put_get_object_single_character_trailing_slash
+TestS3::test_put_and_get_object_with_hash_prefix
+TestS3::test_head_object_fields
+TestS3::test_s3_copy_metadata_replace
+TestS3::test_s3_copy_metadata_directive_copy
+TestS3::test_s3_copy_tagging_directive[REPLACE]
+TestS3::test_s3_copy_tagging_directive_versioned[REPLACE]
+TestS3::test_s3_copy_content_type_and_metadata
+TestS3::test_s3_copy_object_in_place_storage_class
+TestS3::test_s3_copy_object_in_place_metadata_directive
+TestS3::test_s3_copy_object_with_checksum[CRC32]
+TestS3::test_s3_copy_object_with_default_checksum[CRC32]
+TestS3::test_s3_copy_object_with_default_checksum[SHA1]
+TestS3::test_s3_copy_object_with_default_checksum[CRC32C]
+TestS3::test_s3_copy_object_with_default_checksum[SHA256]
+TestS3::test_s3_copy_object_with_default_checksum[CRC64NVME]
+TestS3::test_s3_get_object_preconditions[get_object]
+TestS3::test_s3_get_object_preconditions[head_object]
+TestS3::test_s3_object_expires
+TestS3::test_upload_file_with_xml_preamble
+TestS3::test_putobject_with_multiple_keys
+TestS3::test_delete_object_tagging
+TestS3::test_delete_keys_in_versioned_bucket
+TestS3::test_range_header_body_length
+TestS3::test_s3_upload_download_gzip
+TestS3::test_multipart_overwrite_key
+TestS3::test_upload_big_file
+TestS3::test_get_bucket_versioning_order
+TestS3::test_etag_on_get_object_call
+TestS3::test_s3_put_object_versioned
+TestS3::test_s3_delete_object_with_version_id
+TestS3::test_s3_get_object_header_overrides
+TestS3::test_put_object_storage_class[STANDARD-True]
+TestS3::test_put_object_storage_class[REDUCED_REDUNDANCY-True]
+TestS3::test_get_object_content_length_with_virtual_host[False]
+TestS3PresignedUrl::test_put_object
+TestS3PresignedUrl::test_s3_copy_md5
+TestS3BucketLifecycle::test_bucket_lifecycle_tag_rules
+TestS3ObjectLockRetention::test_s3_object_retention
+TestS3ObjectLockRetention::test_s3_copy_object_retention_lock
+TestS3ObjectLockRetention::test_object_lock_extend_duration
+TestS3ObjectLockLegalHold::test_s3_legal_hold_lock_versioned
+TestS3ObjectLockLegalHold::test_s3_copy_object_legal_hold
+TestS3BucketLogging::test_put_bucket_logging
+TestS3PresignedPost::test_post_object_with_metadata
+TestS3PresignedPost::test_post_object_policy_conditions_validation_starts_with
+TestS3PutObjectChecksum::test_s3_checksum_with_content_encoding
+TestS3PutObjectChecksum::test_s3_get_object_checksum[CRC64NVME]
+TestS3MultipartUploadChecksum::test_multipart_checksum_type_compatibility[COMPOSITE-CRC32]
+TestS3MultipartUploadChecksum::test_multipart_checksum_type_compatibility[COMPOSITE-SHA1]
+TestS3MultipartUploadChecksum::test_multipart_checksum_type_compatibility[COMPOSITE-SHA256]
+TestS3MultipartUploadChecksum::test_multipart_checksum_type_compatibility[COMPOSITE-CRC32C]
+TestS3MultipartUploadChecksum::test_multipart_checksum_type_compatibility[FULL_OBJECT-CRC32C]
+TestS3MultipartUploadChecksum::test_multipart_checksum_type_compatibility[FULL_OBJECT-CRC32]
+TestS3MultipartUploadChecksum::test_multipart_checksum_type_compatibility[FULL_OBJECT-CRC64NVME]
+TestS3MultipartUploadChecksum::test_multipart_checksum_type_default_for_checksum[CRC32]
+TestS3MultipartUploadChecksum::test_multipart_checksum_type_default_for_checksum[CRC32C]
+TestS3MultipartUploadChecksum::test_multipart_checksum_type_default_for_checksum[SHA1]
+TestS3MultipartUploadChecksum::test_multipart_checksum_type_default_for_checksum[SHA256]
+TestS3MultipartUploadChecksum::test_multipart_checksum_type_default_for_checksum[CRC64NVME]
+TestS3MultipartUploadChecksum::test_complete_multipart_parts_checksum_full_object[CRC32]
+TestS3MultipartUploadChecksum::test_complete_multipart_parts_checksum_full_object[CRC64NVME]
+TestS3MultipartUploadChecksum::test_multipart_size_validation
+TestS3ObjectLockLegalHold::test_put_object_with_legal_hold
+TestS3ObjectCRUD::test_delete_object_on_suspended_bucket
+TestS3ObjectCRUD::test_put_object_on_suspended_bucket
+TestS3ObjectCRUD::test_list_object_versions_order_unversioned
+TestS3Multipart::test_upload_part_copy_no_copy_source_range
+TestS3Multipart::test_upload_part_copy_with_copy_source_if_match_none_success
+TestS3Multipart::test_upload_part_copy_with_copy_source_if_unmodified_since_success
+TestS3Multipart::test_upload_part_copy_with_copy_source_if_match_success
+TestS3Multipart::test_upload_part_copy_with_copy_source_if_modified_since_success
+TestS3Multipart::test_upload_part_copy_with_copy_source_if_match_and_if_unmodified_since_match
+TestS3BucketEncryption::test_s3_bucket_encryption_sse_s3
+TestS3BucketObjectTagging::test_object_tagging_crud
+TestS3BucketObjectTagging::test_put_object_with_tags
+TestS3BucketObjectTagging::test_head_object_with_tags
+TestS3ObjectWritePrecondition::test_put_object_if_match_versioned_bucket
+TestS3ObjectWritePrecondition::test_multipart_if_match_etag
+TestS3ObjectWritePrecondition::test_copy_object_if_match_versioned_bucket
+TestS3ObjectWritePrecondition::test_copy_object_if_match_in_place
+TestS3ListBuckets::test_list_buckets_with_max_buckets
+TestS3ListBuckets::test_list_buckets_when_continuation_token_is_empty
+TestS3ListBuckets::test_list_buckets_by_prefix_with_case_sensitivity
+TestS3ListBuckets::test_list_buckets_with_continuation_token
+TestS3ListObjects::test_list_objects_with_prefix[]
+TestS3ListObjects::test_list_objects_marker_common_prefixes
+TestS3ListObjects::test_list_objects_next_marker
+TestS3ListObjectVersions::test_list_objects_versions_markers
+TestS3ListObjectVersions::test_list_object_versions_pagination_common_prefixes
+TestS3ListObjectVersions::test_list_objects_versions_with_prefix
+TestS3ListObjectVersions::test_list_objects_versions_with_prefix_only_and_pagination

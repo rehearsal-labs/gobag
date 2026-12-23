@@ -36,6 +36,8 @@ def configure():
     for role in 'alt', 'tenant', 'iam', 'iam_root', 'iam_alt_root':
         setattr(config, f'{role}_access_key', second_keys[0])
         setattr(config, f'{role}_secret_key', second_keys[1])
+    config.main_kms_keyid = os.environ.get('JUDGE_KMS_KEY', config.main_kms_keyid)
+    config.main_kms_keyid2 = os.environ.get('JUDGE_SECOND_KMS_KEY', config.main_kms_keyid2)
     suite.prefix = suite.choose_bucket_prefix('judge-{random}-')
     for role, client in ('main', suite.get_client()), ('alt', suite.get_alt_client()):
         owner = client.list_buckets().get('Owner', {})
