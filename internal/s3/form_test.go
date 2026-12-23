@@ -193,7 +193,7 @@ func TestFormBodies(t *testing.T) {
 	} {
 		send(refused.body).expect(400, refused.code)
 	}
-	for _, field := range []string{"x-amz-tagging", "x-amz-server-side-encryption", "x-amz-object-lock-mode"} {
+	for _, field := range []string{"x-amz-tagging", "x-amz-server-side-encryption", "x-amz-object-lock-event-hold"} {
 		if refused := c.upload("key", "refused", field, "a", "file", "body").expect(501, "NotImplemented"); !strings.Contains(refused.body, field) {
 			t.Errorf("%s is not named in %s", field, refused.body)
 		}

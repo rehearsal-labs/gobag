@@ -26,7 +26,7 @@ type Credentials struct {
 type Server struct {
 	credentials Credentials
 	store       *store
-	now         func() time.Time // for signatures, so that a test can check the examples AWS published
+	now         func() time.Time // for signatures and locks, so that a test can choose the time
 }
 
 // New returns a server that keeps large bodies as files inside folder, which must exist.

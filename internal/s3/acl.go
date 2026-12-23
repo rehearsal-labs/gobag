@@ -295,7 +295,7 @@ func putObjectACL(c *call) error {
 	if err != nil {
 		return err
 	}
-	if err := c.change(func(changed *object) { changed.ACL = grants }); err != nil {
+	if err := c.change(always, func(changed *object) { changed.ACL = grants }); err != nil {
 		return err
 	}
 	c.begin(http.StatusOK)

@@ -130,7 +130,6 @@ func putBucketCORS(c *call) error {
 	if err != nil {
 		return err
 	}
-	type unknown []struct{}
 	var sent struct {
 		XMLName  xml.Name `xml:"CORSConfiguration"`
 		CORSRule []struct {

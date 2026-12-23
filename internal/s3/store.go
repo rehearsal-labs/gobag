@@ -43,13 +43,6 @@ type part struct {
 
 type tag struct{ Key, Value string }
 
-// lock is what protects a version against deletion.
-type lock struct {
-	Mode        string // GOVERNANCE, COMPLIANCE or empty
-	RetainUntil time.Time
-	LegalHold   bool
-}
-
 type store struct {
 	pieces  pieces
 	mutex   sync.RWMutex
@@ -67,6 +60,7 @@ type bucket struct {
 	cors       []corsRule
 	tags       []tag
 	versioning versioning
+	locks      *lockConfiguration   // is nil in a bucket without object lock
 	deleted    bool                 // A request that found the bucket earlier may still hold it.
 	order      int64                // of the last write
 	keys       []string             // sorted by their bytes
@@ -186,8 +180,9 @@ func noSuchVersion(key, version string) error {
 	return fail(http.StatusNotFound, "NoSuchVersion", "The specified version does not exist.", "Key", key, "VersionId", version)
 }
 
-// condition decides on a write from the current version of the key, which may be nil.
-type condition func(current *object) error
+// condition decides on a write from the version that it is about, which is the current one of the key
+// unless the request names another. There may be none.
+type condition func(found *object) error
 
 // publish makes an object the current version of its key, if the condition holds at that moment. It
 // takes over the caller's hold on the content when it succeeds.
@@ -265,12 +260,16 @@ func (b *bucket) set(key string, versions []*object) {
 	b.versions[key] = versions
 }
 
-// change replaces a version by a copy that differs in something other than its content.
-func (b *bucket) change(key, version string, edit func(*object)) (*object, error) {
+// change replaces a version by a copy that differs in something other than its content, if the
+// condition holds at that moment.
+func (b *bucket) change(key, version string, allowed condition, edit func(*object)) (*object, error) {
 	b.mutex.Lock()
 	defer b.mutex.Unlock()
 	found, err := b.findLocked(key, version)
 	if err != nil {
+		return nil, err
+	}
+	if err := allowed(found); err != nil {
 		return nil, err
 	}
 	changed := *found
@@ -291,7 +290,7 @@ func (b *bucket) remove(key, version string, allowed condition) (*object, error)
 		return nil, noSuchBucket(b.name)
 	}
 	versions := b.versions[key]
-	if err := allowed(current(versions)); err != nil {
+	if err := allowed(about(versions, version)); err != nil {
 		return nil, err
 	}
 	if version == "" && b.versioning.Status != "" {
@@ -305,6 +304,17 @@ func (b *bucket) remove(key, version string, allowed condition) (*object, error)
 	removed, others := without(versions, version)
 	b.set(key, others)
 	return removed, nil
+}
+
+// about returns the version that a request names, or the current one, or nil.
+func about(versions []*object, version string) *object {
+	if version == "" {
+		return current(versions)
+	}
+	if at := indexVersion(versions, version); at >= 0 {
+		return versions[at]
+	}
+	return nil
 }
 
 func current(versions []*object) *object {

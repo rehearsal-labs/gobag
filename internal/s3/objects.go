@@ -98,10 +98,10 @@ func (c *call) lookUp(how func(*bucket, string, string) (*object, error)) (*obje
 	return found, bucket, nil
 }
 
-// change edits the version that the request names.
-func (c *call) change(edit func(*object)) error {
+// change edits the version that the request names, if the condition holds.
+func (c *call) change(allowed condition, edit func(*object)) error {
 	_, _, err := c.lookUp(func(bucket *bucket, key, version string) (*object, error) {
-		return bucket.change(key, version, edit)
+		return bucket.change(key, version, allowed, edit)
 	})
 	return err
 }
@@ -124,7 +124,7 @@ func (c *call) describe(written *object) error {
 			return err
 		}
 	}
-	return nil
+	return c.readLock(written) // S3 looks at the lock after all of the others.
 }
 
 func putObject(c *call) error {
@@ -468,12 +468,17 @@ func deleteObject(c *call) error {
 	if err != nil {
 		return err
 	}
-	allowed := always
-	if match := c.header("If-Match"); match != "" {
-		if version != "" {
-			return unimplementedHeader("If-Match")
-		}
+	if err := c.checkBypass(bucket); err != nil {
+		return err
+	}
+	allowed, match := always, c.header("If-Match")
+	switch {
+	case match != "" && version != "":
+		return unimplementedHeader("If-Match")
+	case match != "":
 		allowed = ifMatch(match, c.key)
+	case version != "":
+		allowed = c.ifUnlocked()
 	}
 	affected, err := bucket.remove(c.key, version, allowed)
 	if err != nil {
@@ -507,6 +512,9 @@ type undeletedKey struct {
 func deleteObjects(c *call) error {
 	bucket, err := c.server.store.bucket(c.bucket)
 	if err != nil {
+		return err
+	}
+	if err := c.checkBypass(bucket); err != nil {
 		return err
 	}
 	var wanted struct {
@@ -571,6 +579,8 @@ func (c *call) deleteOne(bucket *bucket, key, version, etag string) (*object, er
 		return nil, fail(http.StatusNotImplemented, "NotImplemented", "A form field you provided implies functionality that is not implemented")
 	case etag != "":
 		allowed = ifMatch(etag, key)
+	case version != "":
+		allowed = c.ifUnlocked()
 	}
 	return bucket.remove(key, version, allowed)
 }

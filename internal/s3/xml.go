@@ -50,6 +50,9 @@ func escape(value string) string {
 	return escaped.String()
 }
 
+// unknown collects the elements that a document should not have.
+type unknown []struct{}
+
 // timestamp is how S3 writes a time in XML.
 func timestamp(t time.Time) string { return t.UTC().Format("2006-01-02T15:04:05.000Z") }
 

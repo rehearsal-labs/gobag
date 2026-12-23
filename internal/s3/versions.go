@@ -8,7 +8,6 @@ import (
 	"encoding/xml"
 	"net/http"
 	"slices"
-	"strings"
 )
 
 const (
@@ -70,10 +69,20 @@ func putBucketVersioning(c *call) error {
 		// This is AWS's answer to a request without the code of a device, and nobody has a device here.
 		return fail(http.StatusForbidden, "AccessDenied", "Mfa Authentication must be used for this request")
 	}
-	bucket.mutex.Lock()
-	bucket.versioning = wanted.versioning
-	bucket.mutex.Unlock()
+	if err := bucket.setVersioning(wanted.versioning); err != nil {
+		return err
+	}
 	c.begin(http.StatusOK)
+	return nil
+}
+
+func (b *bucket) setVersioning(wanted versioning) error {
+	b.mutex.Lock()
+	defer b.mutex.Unlock()
+	if b.locks != nil && wanted.Status != versioningEnabled {
+		return fail(http.StatusConflict, "InvalidBucketState", "An Object Lock configuration is present on this bucket, so the versioning state cannot be changed.")
+	}
+	b.versioning = wanted
 	return nil
 }
 
@@ -119,11 +128,13 @@ func (c *call) showNewVersion(written *object) {
 	}
 }
 
-// refuseMarker answers a request that has found a delete marker. S3 hides the current one from
-// whoever reads, but not from whoever wants to change it or to see its tags.
+// hiding holds the operations from which S3 hides that the current version is a delete marker.
+var hiding = []string{"GetObject", "HeadObject", "GetObjectAcl", "GetObjectAttributes"}
+
+// refuseMarker answers a request that has found a delete marker.
 func (c *call) refuseMarker(bucket *bucket, behind *hidden, version string) error {
 	missing := c.hide(bucket, behind)
-	if version == "" && c.operation.name != "PutObjectAcl" && !strings.HasSuffix(c.operation.name, "ObjectTagging") {
+	if version == "" && slices.Contains(hiding, c.operation.name) {
 		return missing
 	}
 	c.set("Allow", http.MethodDelete)

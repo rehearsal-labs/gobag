@@ -24,7 +24,7 @@ type completedPart struct {
 	PartNumber *int
 	ETag       *string
 	checksumFields
-	Unknown []struct{ XMLName xml.Name } `xml:",any"`
+	Unknown unknown `xml:",any"`
 }
 
 // completion is what a client asks for when it completes an upload.

@@ -61,10 +61,6 @@ func createBucket(c *call) error {
 	if !isBucketName(c.bucket) {
 		return invalidBucketName(c.bucket)
 	}
-	// rclone sends "false" with every bucket, which asks for nothing.
-	if lock := c.header(objectLock); lock != "" && !strings.EqualFold(lock, "false") {
-		return unsupported("the header " + objectLock + " on CreateBucket")
-	}
 	grants, err := c.headerACL()
 	if err != nil {
 		return err
@@ -87,6 +83,9 @@ func createBucket(c *call) error {
 		return err
 	}
 	added := &bucket{name: c.bucket, region: region, constraint: configuration.LocationConstraint, created: time.Now(), acl: grants}
+	if strings.EqualFold(c.header(objectLock), "true") {
+		added.versioning.Status, added.locks = versioningEnabled, &lockConfiguration{ObjectLockEnabled: "Enabled"}
+	}
 	if existing := c.server.store.create(added); existing != nil {
 		// Only the oldest region lets the owner create a bucket again, and sets its ACL anew.
 		if existing.region != defaultRegion || region != defaultRegion {

@@ -104,17 +104,16 @@ func readTags(c *call, written *object) error {
 
 // documentTags reads the tags in the body of a request.
 func (c *call) documentTags(rules tagRules) ([]tag, error) {
-	type unknown struct{ XMLName xml.Name }
 	var document struct {
 		XMLName xml.Name `xml:"Tagging"`
 		TagSet  struct {
 			Tag []struct {
 				Key, Value *string
-				Unknown    []unknown `xml:",any"`
+				Unknown    unknown `xml:",any"`
 			}
-			Unknown []unknown `xml:",any"`
+			Unknown unknown `xml:",any"`
 		}
-		Unknown []unknown `xml:",any"`
+		Unknown unknown `xml:",any"`
 	}
 	if err := c.configuration(&document); err != nil {
 		return nil, err
@@ -173,7 +172,7 @@ func putObjectTagging(c *call) error {
 	if err != nil {
 		return err
 	}
-	if err := c.change(func(changed *object) { changed.Tags = tags }); err != nil {
+	if err := c.change(always, func(changed *object) { changed.Tags = tags }); err != nil {
 		return err
 	}
 	c.begin(http.StatusOK)
@@ -181,7 +180,7 @@ func putObjectTagging(c *call) error {
 }
 
 func deleteObjectTagging(c *call) error {
-	if err := c.change(func(changed *object) { changed.Tags = nil }); err != nil {
+	if err := c.change(always, func(changed *object) { changed.Tags = nil }); err != nil {
 		return err
 	}
 	c.begin(http.StatusNoContent)

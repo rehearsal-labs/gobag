@@ -75,7 +75,7 @@ func (c *client) do(method, target, body string, headers ...string) *answer {
 	if request.Header.Get("X-Amz-Content-Sha256") == "" {
 		request.Header.Set("X-Amz-Content-Sha256", digest([]byte(body)))
 	}
-	sign(request, c.pair, c.region, time.Now())
+	sign(request, c.pair, c.region, c.server.now())
 	return c.send(request)
 }
 
@@ -187,13 +187,12 @@ func TestRefusesWhatItDoesNotServe(t *testing.T) {
 		{"PUT", "/bucket/key?partNumber=1", nil, "partNumber"},
 		{"PUT", "/bucket/key", []string{"x-amz-server-side-encryption", "AES256"}, "x-amz-server-side-encryption"},
 		{"PUT", "/bucket/key", []string{"x-amz-write-offset-bytes", "4"}, "x-amz-write-offset-bytes"},
-		{"PUT", "/locked", []string{objectLock, "true"}, objectLock},
+		{"PUT", "/bucket/key", []string{"x-amz-object-lock-event-hold", "ON"}, "x-amz-object-lock-event-hold"},
 	} {
 		if answer := c.do(refused.method, refused.target, "", refused.headers...).expect(501, "NotImplemented"); !strings.Contains(answer.body, refused.lacking) {
 			t.Errorf("%s %s: %q is not named in %s", refused.method, refused.target, refused.lacking, answer.body)
 		}
 	}
-	c.do("PUT", "/unlocked", "", objectLock, "false").expect(200, "")
 	c.do("PATCH", "/bucket/key", "").expect(405, "MethodNotAllowed")
 	c.do("GET", "/bucket/key", "").expect(200, "").expectBody("kept")
 	// S3 ignores parameters that start with x-.
