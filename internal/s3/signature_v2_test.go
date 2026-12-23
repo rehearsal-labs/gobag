@@ -70,6 +70,7 @@ func TestSignatureVersion2(t *testing.T) {
 	target := presignOlder(c, "PUT", "x-amz-acl:public-read\nx-amz-meta-color:blue\n", "/bucket/key", soon) + "&x-amz-meta-color=blue&x-amz-acl=public-read"
 	send("PUT", target).expect(200, "")
 	send("PUT", target, "x-amz-meta-added", "later").expect(403, "SignatureDoesNotMatch")
+	send("PUT", strings.Replace(target, "?", "?x-amz-acl=private&", 1)).expect(403, "SignatureDoesNotMatch")
 	send("PUT", target, "Content-Type", "text/plain").expect(403, "SignatureDoesNotMatch")
 	send("GET", presignOlder(c, "GET", "", "/bucket/key?response-content-type=text/plain", soon)).
 		expect(200, "").expectHeaders("x-amz-meta-color", "blue", "Content-Type", "text/plain")

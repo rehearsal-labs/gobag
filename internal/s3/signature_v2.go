@@ -83,18 +83,20 @@ func (c *call) authenticateOlderAddress() error {
 // in which an address can be used.
 func (c *call) verifyOlder(date string) error {
 	amazon := map[string]string{}
+	// The first value counts, as it does where the headers are used.
 	add := func(name, value string) {
-		if lower := strings.ToLower(name); strings.HasPrefix(lower, "x-amz-") {
+		lower := strings.ToLower(name)
+		if _, found := amazon[lower]; !found && strings.HasPrefix(lower, "x-amz-") {
 			amazon[lower] = strings.TrimSpace(value)
 		}
+	}
+	for name, values := range c.request.Header {
+		add(name, strings.Join(values, ","))
 	}
 	if c.signature.presigned {
 		for _, one := range c.query {
 			add(one.name, one.value)
 		}
-	}
-	for name, values := range c.request.Header {
-		add(name, strings.Join(values, ","))
 	}
 	var headers strings.Builder
 	for _, name := range slices.Sorted(maps.Keys(amazon)) {

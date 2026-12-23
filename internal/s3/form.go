@@ -116,7 +116,8 @@ func (c *call) readForm() (*form, error) {
 		return nil, err
 	}
 	head := &io.LimitedReader{R: c.request.Body, N: maxFields}
-	sent := &form{reader: multipart.NewReader(head, parameters["boundary"])}
+	// A policy checks the bucket that the form was sent to, whatever the form says.
+	sent := &form{reader: multipart.NewReader(head, parameters["boundary"]), fields: []parameter{{"bucket", c.bucket}}}
 	for {
 		part, err := sent.reader.NextRawPart()
 		if err == io.EOF && head.N > 0 {
@@ -134,12 +135,11 @@ func (c *call) readForm() (*form, error) {
 		if err != nil {
 			return nil, malformedForm()
 		}
-		// A policy checks the bucket that the form was sent to, whatever the form says.
-		if !strings.EqualFold(part.FormName(), "bucket") {
+		// Of two fields with one name only the first counts, or the policy would check one and the upload use the other.
+		if !sent.has(part.FormName()) {
 			sent.fields = append(sent.fields, parameter{part.FormName(), string(value)})
 		}
 	}
-	sent.fields = append(sent.fields, parameter{"bucket", c.bucket})
 	_, disposition, _ := mime.ParseMediaType(sent.file.Header.Get("Content-Disposition"))
 	// Some browsers send the whole path.
 	if name := disposition["filename"]; name != "" {

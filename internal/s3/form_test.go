@@ -78,6 +78,7 @@ func TestForms(t *testing.T) {
 	refuse(403, "AccessDenied", `Invalid according to Policy: Policy Condition failed: ["starts-with", "$key", "folder/"]`, change("key", "elsewhere")...)
 	refuse(403, "AccessDenied", `Invalid according to Policy: Policy Condition failed: ["eq", "$acl", "public-read"]`, change("acl", "private")...)
 	refuse(403, "AccessDenied", "Invalid according to Policy: Extra input fields: Cache-Control", append([]string{"Cache-Control", "no-store"}, change("acl", "public-read")...)...)
+	refuse(403, "AccessDenied", "Invalid according to Policy: Policy Condition failed: ", append([]string{"ACL", "private"}, change("acl", "public-read")...)...)
 	refuse(400, "EntityTooLarge", "", change(`file/C:\pictures\a b.png`, "more than ten")...)
 	refuse(400, "EntityTooSmall", "", change(`file/C:\pictures\a b.png`, "")...)
 	refuse(403, "AccessDenied", "Invalid according to Policy: Policy expired.", signForm(pair, encodePolicy(time.Now(), ""), "key", "a", "file/a", "a")...)
@@ -90,6 +91,10 @@ func TestForms(t *testing.T) {
 	// The secret of another pair is unknown, but its policy counts.
 	stranger := Credentials{"another", "secret"}
 	c.upload(signForm(stranger, policy, fields...)...).expect(201, "")
+	// A second value of a field is not checked, and so not used.
+	twice := append([]string{"acl", "public-read"}, change("acl", "private")...)
+	c.upload(twice...).expect(201, "")
+	c.send(c.request("GET", "/bucket/folder/a%20b.png", "")).expect(200, "")
 	refuse(403, "AccessDenied", "Invalid according to Policy: Policy expired.", signForm(stranger, encodePolicy(time.Now(), ""), "key", "a", "file/a", "a")...)
 
 	older := encodePolicy(soon, `{"bucket": "bucket"}, {"key": "older"}`)
