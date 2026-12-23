@@ -188,6 +188,7 @@ func TestRefusesWhatItDoesNotServe(t *testing.T) {
 		{"PUT", "/bucket/key", []string{"x-amz-tagging", "a=b"}, "x-amz-tagging"},
 		{"PUT", "/bucket/key", []string{"x-amz-server-side-encryption", "AES256"}, "x-amz-server-side-encryption"},
 		{"PUT", "/bucket/key", []string{"x-amz-write-offset-bytes", "4"}, "x-amz-write-offset-bytes"},
+		{"PUT", "/locked", []string{objectLock, "true"}, objectLock},
 		{"POST", "/bucket", nil, "PostObject"},
 		{"OPTIONS", "/bucket/key", nil, "preflight"},
 		{"GET", "/bucket", []string{"Authorization", "AWS key:signature"}, "signature version 2"},
@@ -200,6 +201,7 @@ func TestRefusesWhatItDoesNotServe(t *testing.T) {
 			t.Errorf("%s %s: %q is not named in %s", refused.method, refused.target, refused.lacking, answer.body)
 		}
 	}
+	c.do("PUT", "/unlocked", "", objectLock, "false").expect(200, "")
 	c.do("PATCH", "/bucket/key", "").expect(405, "MethodNotAllowed")
 	c.do("GET", "/bucket/key", "").expect(200, "").expectBody("kept")
 	// S3 ignores parameters that start with x-.

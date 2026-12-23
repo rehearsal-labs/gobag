@@ -13,6 +13,7 @@ import (
 
 const (
 	defaultRegion = "us-east-1"
+	objectLock    = "x-amz-bucket-object-lock-enabled"
 	maxBuckets    = 10000
 	tokenPrefix   = "gobag:"
 )
@@ -24,7 +25,7 @@ var (
 )
 
 func init() {
-	serve("CreateBucket", createBucket)
+	serve("CreateBucket", createBucket, objectLock)
 	serve("HeadBucket", headBucket)
 	serve("DeleteBucket", deleteBucket)
 	serve("ListBuckets", listBuckets, "bucket-region", "continuation-token", "max-buckets", "prefix")
@@ -58,6 +59,10 @@ func arn(bucket string) string { return "arn:aws:s3:::" + bucket }
 func createBucket(c *call) error {
 	if !isBucketName(c.bucket) {
 		return invalidBucketName(c.bucket)
+	}
+	// rclone sends "false" with every bucket, which asks for nothing.
+	if lock := c.header(objectLock); lock != "" && !strings.EqualFold(lock, "false") {
+		return unsupported("the header " + objectLock + " on CreateBucket")
 	}
 	grants, err := c.headerACL()
 	if err != nil {
