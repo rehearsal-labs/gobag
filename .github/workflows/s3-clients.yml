@@ -42,7 +42,8 @@ jobs:
           persist-credentials: false
       - id: plan
         env:
-          WANTED: ${{ inputs.server || 'gobag' }}
+          # The branch of the story itself checks the story, any other branch checks the server.
+          WANTED: ${{ inputs.server || (github.ref_name == 's3/clients' && 'rustfs') || 'gobag' }}
         run: |
           server="$WANTED"
           if [ "$server" = gobag ]; then

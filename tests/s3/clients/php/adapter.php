@@ -2,6 +2,7 @@
 
 use Aws\Exception\AwsException;
 use Aws\S3\MultipartCopy;
+use Aws\S3\MultipartUploader;
 use Aws\S3\S3Client;
 use Aws\S3\S3Transfer\Models\DownloadFileRequest;
 use Aws\S3\S3Transfer\Models\DownloadRequest;
@@ -51,7 +52,10 @@ $operations = [
     'delete_bucket' => function ($v) use ($s3) { $s3->deleteBucket(named($v)); },
     'put' => fn ($v) => $put($v, file_get_contents($v['file'])),
     'put_file' => fn ($v) => $put($v, fopen($v['file'], 'rb')),
-    'put_stream' => function ($v) use ($s3) { $s3->upload($v['bucket'], $v['key'], popen('cat ' . escapeshellarg($v['file']), 'r')); },
+    // Not upload(): PHP says that a pipe is 0 bytes long, and upload() then sends it in one request and fails.
+    'put_stream' => function ($v) use ($s3) {
+        (new MultipartUploader($s3, popen('cat ' . escapeshellarg($v['file']), 'r'), ['bucket' => $v['bucket'], 'key' => $v['key']]))->upload();
+    },
     'put_many' => function ($v) use ($s3) {
         $commands = function () use ($s3, $v) {
             foreach (array_diff(scandir($v['folder']), ['.', '..']) as $name) {

@@ -21,6 +21,7 @@ MIB = 1024 * 1024
 LARGE = 20 * MIB + 1  # One byte more than 20 MiB, so that no chunk or part size divides it.
 API = "https://docs.aws.amazon.com/AmazonS3/latest/API/"
 GUIDE = "https://docs.aws.amazon.com/AmazonS3/latest/userguide/"
+RECORDED = ", AWS's answer recorded in localstack/localstack tests/aws/services/s3/test_s3.snapshot.json: "
 CONTENT = {
     "content_type": "text/csv",
     "cache_control": "max-age=60",
@@ -103,16 +104,16 @@ def create_bucket_again(s):
     s.stored(bucket, "kept", b"body")
 
 
-@step("objects", "A bucket in eu-west-1 reports its region, and creating it again is a conflict",
+@step("objects", "A bucket in eu-central-1 reports its region, and creating it again is a conflict",
       API + "API_CreateBucket.html, " + API + "API_GetBucketLocation.html")
 def create_bucket_elsewhere(s):
     bucket = s.name()
-    with s.in_region("eu-west-1") as elsewhere:
+    with s.in_region("eu-central-1") as elsewhere:
         elsewhere.do("create_bucket", bucket=bucket)
-        equal("region", elsewhere.do("bucket_location", bucket=bucket)["region"], "eu-west-1")
+        equal("region", elsewhere.do("bucket_location", bucket=bucket)["region"], "eu-central-1")
         elsewhere.refused("BucketAlreadyOwnedByYou", 409, "create_bucket", bucket=bucket)
     # S3 reports us-east-1 as an empty value.
-    equal("region of the first bucket", s.do("bucket_location", bucket=s.bucket)["region"] or "us-east-1", "us-east-1")
+    equal("region of the first bucket", s.do("bucket_location", bucket=s.bucket).get("region") or "us-east-1", "us-east-1")
 
 
 # Uploads
@@ -152,7 +153,7 @@ def key_ends_in_slash(s):
     s.keys("folders/", ["folders/one/"])
 
 
-@step("objects", "A key with two slashes in a row", GUIDE + "object-keys.html")
+@step("objects", "A key with two slashes in a row", GUIDE + "object-keys.html" + RECORDED + "test_put_get_object_special_character")
 def key_with_two_slashes(s):
     s.keys("slashes/", ["slashes/two//in-a-row"])
 
@@ -345,7 +346,8 @@ def presigned_put(s):
     s.stored(s.bucket, key, b"sent without a client")
 
 
-@step("application", "An expired address is refused", API + "sigv4-query-string-auth.html, " + API + "ErrorResponses.html")
+@step("application", "An expired address is refused", API + "sigv4-query-string-auth.html" + RECORDED +
+      "test_s3_presigned_url_expired")
 def presigned_expired(s):
     s.do("put", bucket=s.bucket, key="expired", file=s.file(b"body"))
     address = s.do("presign", method="GET", bucket=s.bucket, key="expired", expires=1)["url"]
@@ -390,7 +392,8 @@ def tags(s):
     equal("metadata", got["metadata"], METADATA)
 
 
-@step("application", "A wrong checksum is refused and nothing is stored", API + "ErrorResponses.html (BadDigest)")
+@step("application", "A wrong checksum is refused and nothing is stored", API + "ErrorResponses.html (BadDigest)" + RECORDED +
+      "test_put_object_checksum")
 def wrong_checksum(s):
     wrong = base64.b64encode(hashlib.sha256(b"something else").digest()).decode()
     s.refused("BadDigest", 400, "put", bucket=s.bucket, key="wrong", file=s.file(b"body"), checksum_sha256=wrong)
