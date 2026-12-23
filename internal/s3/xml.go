@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -14,6 +15,8 @@ import (
 const (
 	xmlHeader = `<?xml version="1.0" encoding="UTF-8"?>` + "\n"
 	namespace = "http://s3.amazonaws.com/doc/2006-03-01/"
+
+	timestampFormat = "2006-01-02T15:04:05.000Z"
 
 	// maxDocument is above the largest document S3 takes, a list of 1,000 keys to delete or of
 	// 10,000 parts.
@@ -54,7 +57,7 @@ func escape(value string) string {
 type unknown []struct{}
 
 // timestamp is how S3 writes a time in XML.
-func timestamp(t time.Time) string { return t.UTC().Format("2006-01-02T15:04:05.000Z") }
+func timestamp(t time.Time) string { return t.UTC().Format(timestampFormat) }
 
 // write answers with status 200 and a document, whose type names the element and the namespace.
 func (c *call) write(document any) error { return c.writeWith(http.StatusOK, document) }
@@ -74,22 +77,63 @@ func (c *call) writeWith(status int, document any) error {
 
 // document reads the body into a value. An empty body leaves it as it was and reports false.
 func (c *call) document(into any) (bool, error) {
+	body, err := c.readDocument(into)
+	return body != nil, err
+}
+
+func (c *call) readDocument(into any) ([]byte, error) {
 	var body bytes.Buffer
 	if _, err := c.receive(limited{&body, maxDocument}, ""); err != nil {
-		return false, err
+		return nil, err
 	}
 	if body.Len() == 0 {
-		return false, nil
+		return nil, nil
 	}
 	if err := xml.Unmarshal(body.Bytes(), into); err != nil {
-		return false, malformedXML()
+		return nil, malformedXML()
 	}
-	return true, nil
+	return body.Bytes(), nil
+}
+
+// exactDocument is document for a value that has a place for each element S3 knows: a pointer or a
+// list for one that may be absent. Go alone would ignore an element that is unknown, repeated or
+// missing, which S3 refuses.
+func (c *call) exactDocument(into any) (bool, error) {
+	body, err := c.readDocument(into)
+	if body == nil || err != nil {
+		return false, err
+	}
+	kept, err := xml.Marshal(into)
+	if err == nil && !slices.Equal(elements(body), elements(kept)) {
+		err = malformedXML()
+	}
+	return true, err
+}
+
+// elements lists the elements of a document in any order, each with those around it.
+func elements(document []byte) []string {
+	var around, found []string
+	decoder := xml.NewDecoder(bytes.NewReader(document))
+	for {
+		token, err := decoder.Token()
+		if err != nil {
+			slices.Sort(found)
+			return found
+		}
+		switch token := token.(type) {
+		case xml.StartElement:
+			around = append(around, token.Name.Local)
+			found = append(found, strings.Join(around, "/"))
+		case xml.EndElement:
+			around = around[:len(around)-1]
+		}
+	}
 }
 
 // configuration is document for a request that sets something, and so needs a body.
-func (c *call) configuration(into any) error {
-	found, err := c.document(into)
+func (c *call) configuration(into any) error { return needed(c.document(into)) }
+
+func needed(found bool, err error) error {
 	if err == nil && !found {
 		return badRequest("MissingRequestBodyError", "Request Body is empty")
 	}

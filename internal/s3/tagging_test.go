@@ -160,3 +160,42 @@ func TestBucketTags(t *testing.T) {
 	c.do("GET", "/bucket?tagging", "").expect(404, "NoSuchTagSet")
 	c.do("GET", "/missing?tagging", "").expect(404, "NoSuchBucket")
 }
+
+func TestTagsOfNewBuckets(t *testing.T) {
+	c := newClient(t)
+	document := func(tags string) string {
+		return "<CreateBucketConfiguration><Tags>" + tags + "</Tags></CreateBucketConfiguration>"
+	}
+	with := func(tags ...string) string {
+		inner := strings.TrimPrefix(tagDocument(tags...), "<Tagging><TagSet>")
+		return document(strings.TrimSuffix(inner, "</TagSet></Tagging>"))
+	}
+	for _, refused := range []struct {
+		status         int
+		code, document string
+	}{
+		{400, "MalformedXML", document("<Tag><Value>a</Value></Tag>")},
+		{400, "MalformedXML", document("<Tag><Key>a</Key></Tag>")},
+		{400, "MalformedXML", document("<Tag><Key>a</Key><Value>a</Value><Color/></Tag>")},
+		{400, "MalformedXML", document("</Tags><Tags>")},
+		{400, "InvalidTag", with("aws:a", "a")},
+		{400, "InvalidTag", with("a,b", "a")},
+		{400, "InvalidTag", with("a", "a,b")},
+		{400, "BadRequest", with(manyTags(51)...)},
+		{400, "InvalidLocationConstraint", strings.Replace(with("a", "b"), "<Tags>", "<LocationConstraint>eu-west-1</LocationConstraint><Tags>", 1)},
+		{500, "InternalError", with("a", "b", "a", "c")},
+		{501, "NotImplemented", "<CreateBucketConfiguration><Bucket><Type>Directory</Type></Bucket></CreateBucketConfiguration>"},
+	} {
+		c.do("PUT", "/tagged", refused.document).expect(refused.status, refused.code)
+	}
+	c.do("HEAD", "/tagged", "").expect(404, "")
+
+	c.do("PUT", "/tagged", with("team", "a", "env", "")).expect(200, "")
+	c.expectTags("/tagged?tagging", "env", "", "team", "a")
+	c.do("PUT", "/tagged", with("team", "a", "env", "")).expect(409, "BucketAlreadyOwnedByYou")
+	c.do("PUT", "/tagged", document("")).expect(200, "")
+	c.do("PUT", "/tagged", "").expect(200, "")
+	c.expectTags("/tagged?tagging", "env", "", "team", "a")
+	c.do("PUT", "/untagged", document("")).expect(200, "")
+	c.do("GET", "/untagged?tagging", "").expect(404, "NoSuchTagSet")
+}

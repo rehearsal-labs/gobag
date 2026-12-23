@@ -65,30 +65,21 @@ func createBucket(c *call) error {
 	if err != nil {
 		return err
 	}
-	var configuration struct {
-		XMLName            xml.Name
-		LocationConstraint string
-		Location           *struct{}
-		Bucket             *struct{}
-		Tags               *struct{}
-	}
-	if _, err := c.document(&configuration); err != nil {
-		return err
-	}
-	if configuration.Location != nil || configuration.Bucket != nil || configuration.Tags != nil {
-		return unsupported("a directory bucket or tags in CreateBucket")
-	}
-	region, err := c.newRegion(configuration.LocationConstraint)
+	constraint, tags, err := c.readNewBucket()
 	if err != nil {
 		return err
 	}
-	added := &bucket{name: c.bucket, region: region, constraint: configuration.LocationConstraint, created: time.Now(), acl: grants}
+	region, err := c.newRegion(constraint)
+	if err != nil {
+		return err
+	}
+	added := &bucket{name: c.bucket, region: region, constraint: constraint, created: time.Now(), acl: grants, tags: tags}
 	if strings.EqualFold(c.header(objectLock), "true") {
 		added.versioning.Status, added.locks = versioningEnabled, &lockConfiguration{ObjectLockEnabled: "Enabled"}
 	}
 	if existing := c.server.store.create(added); existing != nil {
 		// Only the oldest region lets the owner create a bucket again, and sets its ACL anew.
-		if existing.region != defaultRegion || region != defaultRegion {
+		if existing.region != defaultRegion || region != defaultRegion || len(tags) > 0 {
 			return fail(http.StatusConflict, "BucketAlreadyOwnedByYou",
 				"Your previous request to create the named bucket succeeded and you already own it.", "BucketName", c.bucket)
 		}
@@ -102,6 +93,34 @@ func createBucket(c *call) error {
 	c.set("x-amz-bucket-arn", arn(c.bucket))
 	c.begin(http.StatusOK)
 	return nil
+}
+
+// readNewBucket reads the document that may come with a new bucket.
+func (c *call) readNewBucket() (constraint string, tags []tag, err error) {
+	var sent struct {
+		XMLName            xml.Name
+		LocationConstraint *string
+		Location           *struct{ Name, Type *string }
+		Bucket             *struct{ DataRedundancy, Type *string }
+		Tags               *struct{ Tag []tag }
+	}
+	if _, err := c.exactDocument(&sent); err != nil {
+		return "", nil, err
+	}
+	if sent.Location != nil || sent.Bucket != nil {
+		return "", nil, unsupported("a directory bucket in CreateBucket")
+	}
+	if sent.LocationConstraint != nil {
+		constraint = *sent.LocationConstraint
+	}
+	if sent.Tags == nil || len(sent.Tags.Tag) == 0 {
+		return constraint, nil, nil
+	}
+	if signed := c.signature.region; constraint != "" && constraint != signed && regionName.MatchString(signed) {
+		return "", nil, badRequest("InvalidLocationConstraint", "The specified location-constraint is not valid with tagging in this region.",
+			"LocationConstraint", constraint)
+	}
+	return constraint, sent.Tags.Tag, checkNewTags(sent.Tags.Tag)
 }
 
 // newRegion decides where a bucket is created. The region of the signature stands for the endpoint

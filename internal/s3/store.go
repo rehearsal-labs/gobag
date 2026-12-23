@@ -130,6 +130,18 @@ func (s *store) list() []*bucket {
 	return all
 }
 
+func readSetting[T any](of *bucket, setting *T) T {
+	of.mutex.RLock()
+	defer of.mutex.RUnlock()
+	return *setting
+}
+
+func writeSetting[T any](of *bucket, setting *T, value T) {
+	of.mutex.Lock()
+	defer of.mutex.Unlock()
+	*setting = value
+}
+
 // find returns the current version of a key, or the one asked for. In place of a delete marker it
 // returns a hidden error.
 func (b *bucket) find(key, version string) (*object, error) {

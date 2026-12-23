@@ -73,6 +73,20 @@ func (r tagRules) check(tags []tag) error {
 	return nil
 }
 
+// checkNewTags checks the tags that come with a new bucket. S3 answers two mistakes otherwise than in
+// PutBucketTagging, one of them with an error of its own.
+func checkNewTags(tags []tag) error {
+	for i, one := range tags {
+		if strings.HasPrefix(one.Key, "aws:") {
+			return badRequest("InvalidTag", `User-defined tag keys can't start with "aws:". This prefix is reserved for system tags. Remove "aws:" from your tag keys and try again.`)
+		}
+		if hasTag(tags[:i], one.Key) {
+			return fail(http.StatusInternalServerError, "InternalError", "We encountered an internal error. Please try again.")
+		}
+	}
+	return bucketTags.check(tags)
+}
+
 func hasTag(tags []tag, key string) bool {
 	return slices.ContainsFunc(tags, func(one tag) bool { return one.Key == key })
 }
@@ -192,9 +206,7 @@ func getBucketTagging(c *call) error {
 	if err != nil {
 		return err
 	}
-	bucket.mutex.RLock()
-	tags := bucket.tags
-	bucket.mutex.RUnlock()
+	tags := readSetting(bucket, &bucket.tags)
 	if tags == nil {
 		return fail(http.StatusNotFound, "NoSuchTagSet", "The TagSet does not exist", "BucketName", bucket.name)
 	}
@@ -222,9 +234,7 @@ func deleteBucketTagging(c *call) error {
 }
 
 func (c *call) setBucketTags(bucket *bucket, tags []tag) error {
-	bucket.mutex.Lock()
-	bucket.tags = tags
-	bucket.mutex.Unlock()
+	writeSetting(bucket, &bucket.tags, tags)
 	c.begin(http.StatusNoContent)
 	return nil
 }

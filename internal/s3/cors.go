@@ -54,7 +54,7 @@ func (c *call) share() error {
 	if err != nil {
 		return refuse("Bucket not found", "BUCKET")
 	}
-	rules := bucket.rules()
+	rules := readSetting(bucket, &bucket.cors)
 	if rules == nil {
 		return refuse("CORS is not enabled for this bucket.", "BUCKET")
 	}
@@ -115,7 +115,7 @@ func getBucketCORS(c *call) error {
 	if err != nil {
 		return err
 	}
-	rules := bucket.rules()
+	rules := readSetting(bucket, &bucket.cors)
 	if rules == nil {
 		return fail(http.StatusNotFound, "NoSuchCORSConfiguration", "The CORS configuration does not exist", "BucketName", c.bucket)
 	}
@@ -154,7 +154,7 @@ func putBucketCORS(c *call) error {
 	if err := checkRules(rules); err != nil {
 		return err
 	}
-	bucket.setRules(rules)
+	writeSetting(bucket, &bucket.cors, rules)
 	c.begin(http.StatusOK)
 	return nil
 }
@@ -204,19 +204,7 @@ func deleteBucketCORS(c *call) error {
 	if err != nil {
 		return err
 	}
-	bucket.setRules(nil)
+	writeSetting(bucket, &bucket.cors, nil)
 	c.begin(http.StatusNoContent)
 	return nil
-}
-
-func (b *bucket) rules() []corsRule {
-	b.mutex.RLock()
-	defer b.mutex.RUnlock()
-	return b.cors
-}
-
-func (b *bucket) setRules(rules []corsRule) {
-	b.mutex.Lock()
-	defer b.mutex.Unlock()
-	b.cors = rules
 }
