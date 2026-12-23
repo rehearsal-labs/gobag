@@ -20,10 +20,10 @@ env:
   PLATFORMS: '["linux-x64", "linux-arm64", "darwin-arm64"]'
   # The full bar on every platform: -soak 10000 -kills 2000 -codes 10 -at-once 50 -rounds 100 -hold 30m
   LINUX_COUNTS: -soak 10000 -kills 2000 -codes 10 -at-once 50 -rounds 100 -hold 30m -limit 110m
-  MAC_COUNTS: -soak 2000 -kills 400 -codes 5 -at-once 24 -rounds 20 -hold 5m -limit 18m
+  MAC_COUNTS: -soak 10000 -kills 2000 -codes 10 -at-once 24 -rounds 100 -hold 30m -limit 150m
   RAMP: '1,2,4,8,16,32,64'
   LINUX_MINUTES: 130
-  MAC_MINUTES: 22
+  MAC_MINUTES: 170
 
 jobs:
   # All programs are built on Linux, because a compile on the Mac would cost ten times as much.
