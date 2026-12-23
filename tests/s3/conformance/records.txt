@@ -1,0 +1,376 @@
+# LocalStack's S3 tests with answers recorded from AWS, by level. 335 tests are replayed.
+# Of the 489 records, 421 are replayed. The others are 30 in the files about notifications, 21 under "Left out" at the
+# end of this file, 7 variants that need a domain name for each bucket (replayed against AWS only), 4 variants that test a
+# setting of LocalStack, and 6 without a test: 3 tests moved to another class and were recorded again, and 3 are gone.
+# The tests without a record are not listed.
+# class::test | level, or: class::test | left out | reason
+
+# Objects: 70 tests, 95 records
+TestS3::test_delete_bucket_with_content | objects
+TestS3::test_put_and_get_object_with_utf8_key | objects
+TestS3::test_put_and_get_object_with_content_language_disposition | objects
+TestS3::test_system_metadata_with_unicode | objects
+TestS3::test_user_metadata_rfc2047_encoded | objects
+TestS3::test_user_metadata_rfc2047_bad_b64_encoded | objects
+TestS3::test_object_with_slashes_in_key | objects
+TestS3::test_metadata_header_character_decoding | objects
+TestS3::test_put_get_object_special_character | objects
+TestS3::test_put_get_object_single_character_trailing_slash | objects
+TestS3::test_copy_object_special_character | objects
+TestS3::test_url_encoded_key | objects
+TestS3::test_get_object_no_such_bucket | objects
+TestS3::test_delete_bucket_no_such_bucket | objects
+TestS3::test_put_and_get_object_with_hash_prefix | objects
+TestS3::test_invalid_range_error | objects
+TestS3::test_range_key_not_exists | objects
+TestS3::test_create_bucket_with_invalid_location_constraint | objects
+TestS3::test_head_object_fields | objects
+TestS3::test_s3_copy_metadata_replace | objects
+TestS3::test_s3_copy_metadata_directive_copy | objects
+TestS3::test_s3_copy_content_type_and_metadata | objects
+TestS3::test_s3_copy_object_in_place | objects
+TestS3::test_s3_copy_object_in_place_storage_class | objects
+TestS3::test_s3_copy_object_in_place_metadata_directive | objects
+TestS3::test_s3_copy_object_in_place_website_redirect_location | objects
+TestS3::test_s3_copy_object_storage_class | objects
+TestS3::test_s3_copy_object_wrong_format | objects
+TestS3::test_s3_get_object_preconditions | objects
+TestS3::test_s3_object_expires | objects
+TestS3::test_upload_file_with_xml_preamble | objects
+TestS3::test_bucket_availability | objects
+TestS3::test_putobject_with_multiple_keys | objects
+TestS3::test_range_header_body_length | objects
+TestS3::test_delete_non_existing_keys_quiet | objects
+TestS3::test_delete_non_existing_keys | objects
+TestS3::test_delete_non_existing_keys_in_non_existing_bucket | objects
+TestS3::test_delete_objects_encoding | objects
+TestS3::test_s3_uppercase_key_names | objects
+TestS3::test_precondition_failed_error | objects
+TestS3::test_s3_upload_download_gzip | objects
+TestS3::test_s3_uppercase_bucket_name | objects
+TestS3::test_bucket_constraint_aws_global | objects
+TestS3::test_s3_put_more_than_1000_items | objects
+TestS3::test_upload_big_file | objects
+TestS3::test_etag_on_get_object_call | objects
+TestS3::test_s3_batch_delete_objects | objects
+TestS3::test_s3_get_object_header_overrides | objects
+TestS3::test_put_object_storage_class | objects
+TestS3::test_put_object_storage_class_outposts | objects
+TestS3::test_empty_bucket_fixture | objects
+TestS3BucketCRUD::test_delete_bucket_with_objects | objects
+TestS3ObjectCRUD::test_delete_object | objects
+TestS3ObjectCRUD::test_delete_objects | objects
+TestS3ObjectCRUD::test_get_object_range | objects
+TestS3ListBuckets::test_list_buckets_by_prefix_with_case_sensitivity | objects
+TestS3ListBuckets::test_list_buckets_with_max_buckets | objects
+TestS3ListBuckets::test_list_buckets_when_continuation_token_is_empty | objects
+TestS3ListBuckets::test_list_buckets_with_continuation_token | objects
+TestS3ListObjects::test_list_objects_with_prefix | objects
+TestS3ListObjects::test_list_objects_next_marker | objects
+TestS3ListObjects::test_s3_list_objects_empty_marker | objects
+TestS3ListObjects::test_list_objects_marker_common_prefixes | objects
+TestS3ListObjectsV2::test_list_objects_v2_with_prefix | objects
+TestS3ListObjectsV2::test_list_objects_v2_with_prefix_and_delimiter | objects
+TestS3ListObjectsV2::test_list_objects_v2_continuation_start_after | objects
+TestS3ListObjectsV2::test_list_objects_v2_continuation_common_prefixes | objects
+TestS3ListObjectsV2::test_list_objects_v2_continuation_token_safe_chars | objects
+TestS3ListObjectsV2::test_list_ops_encoding_type_validation | objects
+TestS3CopySourcePreconditions::test_s3_copy_object_preconditions | objects
+
+# Application: 162 tests, 228 records
+TestS3::test_upload_file_multipart | application
+TestS3::test_multipart_with_unicode_character_location | application
+TestS3::test_get_object_attributes | application
+TestS3::test_get_object_attributes_with_space | application
+TestS3::test_get_object_attributes_versioned | application
+TestS3::test_multipart_and_list_parts | application
+TestS3::test_multipart_no_such_upload | application
+TestS3::test_multipart_complete_multipart_too_small | application
+TestS3::test_multipart_complete_multipart_wrong_part | application
+TestS3::test_put_object_tagging_empty_list | application
+TestS3::test_get_object_after_deleted_in_versioned_bucket | application
+TestS3::test_s3_copy_tagging_directive | application
+TestS3::test_s3_copy_tagging_directive_versioned | application
+TestS3::test_s3_copy_object_in_place_versioned | application
+TestS3::test_s3_copy_object_in_place_suspended_only | application
+TestS3::test_s3_copy_object_with_checksum | application
+TestS3::test_s3_copy_object_with_default_checksum | application
+TestS3::test_delete_object_tagging | application
+TestS3::test_delete_keys_in_versioned_bucket | application
+TestS3::test_s3_invalid_content_md5 | application
+TestS3::test_multipart_overwrite_key | application
+TestS3::test_multipart_copy_object_etag | application
+TestS3::test_get_object_part | application
+TestS3::test_get_object_part_checksum | application
+TestS3::test_create_bucket_aws_global | application
+TestS3::test_get_bucket_versioning_order | application
+TestS3::test_s3_delete_object_with_version_id | application
+TestS3::test_s3_put_object_versioned | application
+TestS3::test_complete_multipart_parts_order | application
+TestS3::test_get_object_content_length_with_virtual_host | application
+TestS3PresignedUrl::test_put_object | application
+TestS3PresignedUrl::test_put_url_metadata_with_sig_s3v4 | application
+TestS3PresignedUrl::test_put_url_metadata_with_sig_s3 | application
+TestS3PresignedUrl::test_get_response_overrides_unicode_metadata_with_sig_s3 | application
+TestS3PresignedUrl::test_put_unicode_metadata_with_sig_s3 | application
+TestS3PresignedUrl::test_presigned_double_encoded_credentials | application
+TestS3PresignedUrl::test_put_object_with_md5_and_chunk_signature_bad_headers | application
+TestS3PresignedUrl::test_s3_presigned_url_expired | application
+TestS3PresignedUrl::test_s3_put_presigned_url_with_different_headers | application
+TestS3PresignedUrl::test_s3_put_presigned_url_same_header_and_qs_parameter | application
+TestS3PresignedUrl::test_s3_put_presigned_url_missing_sig_param | application
+TestS3PresignedUrl::test_s3_copy_md5 | application
+TestS3PresignedUrl::test_presigned_url_signature_authentication_expired | application
+TestS3PresignedUrl::test_presigned_url_signature_authentication | application
+TestS3PresignedPost::test_post_request_expires | application
+TestS3PresignedPost::test_post_request_malformed_policy | application
+TestS3PresignedPost::test_post_request_missing_signature | application
+TestS3PresignedPost::test_post_request_missing_fields | application
+TestS3PresignedPost::test_post_object_with_tags | application
+TestS3PresignedPost::test_post_object_with_metadata | application
+TestS3PresignedPost::test_post_object_with_unicode_metadata | application
+TestS3PresignedPost::test_post_object_with_storage_class | application
+TestS3PresignedPost::test_post_object_with_wrong_content_type | application
+TestS3PresignedPost::test_post_object_default_checksum | application
+TestS3PresignedPost::test_post_object_with_file_as_string | application
+TestS3PresignedPost::test_post_object_policy_conditions_validation_eq | application
+TestS3PresignedPost::test_post_object_policy_conditions_validation_starts_with | application
+TestS3PresignedPost::test_post_object_policy_validation_size | application
+TestS3PutObjectChecksum::test_put_object_checksum | application
+TestS3PutObjectChecksum::test_s3_get_object_checksum | application
+TestS3PutObjectChecksum::test_s3_checksum_with_content_encoding | application
+TestS3PutObjectChecksum::test_s3_checksum_no_algorithm | application
+TestS3PutObjectChecksum::test_s3_checksum_no_automatic_sdk_calculation | application
+TestS3MultipartUploadChecksum::test_complete_multipart_parts_checksum_composite | application
+TestS3MultipartUploadChecksum::test_multipart_checksum_type_compatibility | application
+TestS3MultipartUploadChecksum::test_multipart_checksum_type_default_for_checksum | application
+TestS3MultipartUploadChecksum::test_multipart_upload_part_checksum_exception | application
+TestS3MultipartUploadChecksum::test_multipart_parts_checksum_exceptions_composite | application
+TestS3MultipartUploadChecksum::test_complete_multipart_parts_checksum_full_object | application
+TestS3MultipartUploadChecksum::test_multipart_parts_checksum_exceptions_full_object | application
+TestS3MultipartUploadChecksum::test_complete_multipart_parts_checksum_default | application
+TestS3MultipartUploadChecksum::test_complete_multipart_parts_checksum_full_object_default | application
+TestS3MultipartUploadChecksum::test_multipart_size_validation | application
+TestS3MultipartUploadChecksum::test_multipart_upload_part_copy_checksum | application
+TestS3BucketCRUD::test_delete_versioned_bucket_with_objects | application
+TestS3ObjectCRUD::test_delete_object_versioned | application
+TestS3ObjectCRUD::test_delete_objects_versioned | application
+TestS3ObjectCRUD::test_get_object_with_version_unversioned_bucket | application
+TestS3ObjectCRUD::test_put_object_on_suspended_bucket | application
+TestS3ObjectCRUD::test_delete_object_on_suspended_bucket | application
+TestS3ObjectCRUD::test_list_object_versions_order_unversioned | application
+TestS3Multipart::test_upload_part_copy_range | application
+TestS3Multipart::test_upload_part_copy_no_copy_source_range | application
+TestS3Multipart::test_upload_part_copy_with_copy_source_if_match_success | application
+TestS3Multipart::test_upload_part_copy_with_copy_source_if_match_none_success | application
+TestS3Multipart::test_upload_part_copy_with_copy_source_if_unmodified_since_success | application
+TestS3Multipart::test_upload_part_copy_with_copy_source_if_modified_since_success | application
+TestS3Multipart::test_upload_part_copy_with_copy_source_if_modified_since_in_future_success | application
+TestS3Multipart::test_upload_part_copy_with_copy_source_if_match_failed | application
+TestS3Multipart::test_upload_part_copy_with_copy_source_if_none_match_failed | application
+TestS3Multipart::test_upload_part_copy_with_copy_source_if_unmodified_since_match_failed | application
+TestS3Multipart::test_upload_part_copy_with_copy_source_if_match_and_if_unmodified_since_match | application
+TestS3Multipart::test_upload_part_copy_with_copy_source_if_none_match_and_if_unmodified_since_match_failed | application
+TestS3Multipart::test_upload_part_copy_with_if_modified_since_failed | application
+TestS3BucketVersioning::test_bucket_versioning_crud | application
+TestS3BucketVersioning::test_object_version_id_format | application
+TestS3BucketObjectTagging::test_bucket_tagging_crud | application
+TestS3BucketObjectTagging::test_create_bucket_with_tags | application
+TestS3BucketObjectTagging::test_create_bucket_with_empty_tags | application
+TestS3BucketObjectTagging::test_create_bucket_with_tags_us_east_1_idempotency | application
+TestS3BucketObjectTagging::test_bucket_tagging_exc | application
+TestS3BucketObjectTagging::test_create_bucket_with_tags_exc | application
+TestS3BucketObjectTagging::test_put_bucket_tagging_none_value | application
+TestS3BucketObjectTagging::test_object_tagging_crud | application
+TestS3BucketObjectTagging::test_object_tagging_exc | application
+TestS3BucketObjectTagging::test_put_object_tagging_none_value | application
+TestS3BucketObjectTagging::test_object_tagging_versioned | application
+TestS3BucketObjectTagging::test_put_object_with_tags | application
+TestS3BucketObjectTagging::test_head_object_with_tags | application
+TestS3BucketObjectTagging::test_object_tags_delete_or_overwrite_object | application
+TestS3BucketObjectTagging::test_tagging_validation | application
+TestS3ObjectWritePrecondition::test_put_object_if_none_match | application
+TestS3ObjectWritePrecondition::test_put_object_if_none_match_validation | application
+TestS3ObjectWritePrecondition::test_multipart_if_none_match_with_delete | application
+TestS3ObjectWritePrecondition::test_multipart_if_none_match_with_put | application
+TestS3ObjectWritePrecondition::test_put_object_if_none_match_versioned_bucket | application
+TestS3ObjectWritePrecondition::test_put_object_if_match | application
+TestS3ObjectWritePrecondition::test_put_object_if_match_validation | application
+TestS3ObjectWritePrecondition::test_multipart_if_match_with_put | application
+TestS3ObjectWritePrecondition::test_multipart_if_match_with_put_identical | application
+TestS3ObjectWritePrecondition::test_multipart_if_match_with_delete | application
+TestS3ObjectWritePrecondition::test_put_object_if_match_versioned_bucket | application
+TestS3ObjectWritePrecondition::test_put_object_if_match_and_if_none_match_validation | application
+TestS3ObjectWritePrecondition::test_multipart_if_match_etag | application
+TestS3ObjectWritePrecondition::test_copy_object_if_none_match | application
+TestS3ObjectWritePrecondition::test_copy_object_if_match | application
+TestS3ObjectWritePrecondition::test_copy_object_if_none_match_versioned_bucket | application
+TestS3ObjectWritePrecondition::test_copy_object_if_match_versioned_bucket | application
+TestS3ObjectWritePrecondition::test_copy_object_precondition_write_validation | application
+TestS3ObjectWritePrecondition::test_copy_object_if_none_match_in_place | application
+TestS3ObjectWritePrecondition::test_copy_object_if_match_in_place | application
+TestS3DeletePrecondition::test_delete_object_if_match_non_express | application
+TestS3DeletePrecondition::test_delete_object_if_match_modified_non_express | application
+TestS3DeletePrecondition::test_delete_object_if_match_size_non_express | application
+TestS3DeletePrecondition::test_delete_object_if_match_all_non_express | application
+TestS3Cors::test_cors_http_options_no_config | application
+TestS3Cors::test_cors_http_get_no_config | application
+TestS3Cors::test_cors_http_options_non_existent_bucket | application
+TestS3Cors::test_cors_match_origins | application
+TestS3Cors::test_cors_options_match_partial_origin | application
+TestS3Cors::test_cors_options_fails_partial_origin | application
+TestS3Cors::test_cors_match_methods | application
+TestS3Cors::test_cors_match_headers | application
+TestS3Cors::test_cors_expose_headers | application
+TestS3Cors::test_get_cors | application
+TestS3Cors::test_put_cors | application
+TestS3Cors::test_put_cors_default_values | application
+TestS3Cors::test_put_cors_invalid_rules | application
+TestS3Cors::test_put_cors_empty_origin | application
+TestS3Cors::test_delete_cors | application
+TestS3ListObjectVersions::test_list_objects_versions_markers | application
+TestS3ListObjectVersions::test_list_object_versions_pagination_common_prefixes | application
+TestS3ListObjectVersions::test_list_objects_versions_with_prefix | application
+TestS3ListObjectVersions::test_list_objects_versions_with_prefix_only_and_pagination | application
+TestS3ListMultipartUploads::test_list_multiparts_next_marker | application
+TestS3ListMultipartUploads::test_list_multiparts_with_prefix_and_delimiter | application
+TestS3ListMultipartUploads::test_list_multipart_uploads_marker_common_prefixes | application
+TestS3ListParts::test_list_parts_pagination | application
+TestS3ListParts::test_list_parts_empty_part_number_marker | application
+TestS3ListParts::test_list_parts_via_object_attrs_pagination | application
+TestS3CopySourcePreconditions::test_s3_copy_object_if_source_modified_since_versioned | application
+TestS3CopySourcePreconditions::test_s3_copy_object_if_source_unmodified_since_versioned | application
+
+# Protection, second step: 36 tests, 36 records
+TestS3::test_copy_in_place_with_bucket_encryption | protection-step2
+TestS3BucketLifecycle::test_delete_bucket_lifecycle_configuration | protection-step2
+TestS3BucketLifecycle::test_delete_lifecycle_configuration_on_bucket_deletion | protection-step2
+TestS3BucketLifecycle::test_put_bucket_lifecycle_conf_exc | protection-step2
+TestS3BucketLifecycle::test_bucket_lifecycle_configuration_date | protection-step2
+TestS3BucketLifecycle::test_bucket_lifecycle_configuration_object_expiry | protection-step2
+TestS3BucketLifecycle::test_bucket_lifecycle_configuration_object_expiry_versioned | protection-step2
+TestS3BucketLifecycle::test_object_expiry_after_bucket_lifecycle_configuration | protection-step2
+TestS3BucketLifecycle::test_bucket_lifecycle_multiple_rules | protection-step2
+TestS3BucketLifecycle::test_bucket_lifecycle_object_size_rules | protection-step2
+TestS3BucketLifecycle::test_bucket_lifecycle_tag_rules | protection-step2
+TestS3BucketLifecycle::test_lifecycle_expired_object_delete_marker | protection-step2
+TestS3BucketLifecycle::test_s3_transition_default_minimum_object_size | protection-step2
+TestS3ObjectLockRetention::test_s3_object_retention_exc | protection-step2
+TestS3ObjectLockRetention::test_s3_object_retention | protection-step2
+TestS3ObjectLockRetention::test_s3_copy_object_retention_lock | protection-step2
+TestS3ObjectLockRetention::test_bucket_config_default_retention | protection-step2
+TestS3ObjectLockRetention::test_object_lock_delete_markers | protection-step2
+TestS3ObjectLockRetention::test_object_lock_extend_duration | protection-step2
+TestS3ObjectLockRetention::test_s3_object_retention_compliance_mode | protection-step2
+TestS3ObjectLockRetention::test_s3_object_lock_mode_validation | protection-step2
+TestS3ObjectLockLegalHold::test_put_get_object_legal_hold | protection-step2
+TestS3ObjectLockLegalHold::test_put_object_with_legal_hold | protection-step2
+TestS3ObjectLockLegalHold::test_put_object_legal_hold_exc | protection-step2
+TestS3ObjectLockLegalHold::test_delete_locked_object | protection-step2
+TestS3ObjectLockLegalHold::test_s3_legal_hold_lock_versioned | protection-step2
+TestS3ObjectLockLegalHold::test_s3_copy_object_legal_hold | protection-step2
+TestS3BucketEncryption::test_s3_default_bucket_encryption | protection-step2
+TestS3BucketEncryption::test_s3_default_bucket_encryption_exc | protection-step2
+TestS3BucketEncryption::test_s3_bucket_encryption_sse_s3 | protection-step2
+TestS3ObjectLock::test_put_object_lock_configuration_on_existing_bucket | protection-step2
+TestS3ObjectLock::test_get_put_object_lock_configuration | protection-step2
+TestS3ObjectLock::test_put_object_lock_configuration_exc | protection-step2
+TestS3ObjectLock::test_get_object_lock_configuration_exc | protection-step2
+TestS3ObjectLock::test_disable_versioning_on_locked_bucket | protection-step2
+TestS3ObjectLock::test_delete_object_with_no_locking | protection-step2
+
+# Protection, beyond the second step: customer keys: 8 tests, 8 records
+TestS3SSECEncryption::test_put_object_lifecycle_with_sse_c | protection
+TestS3SSECEncryption::test_put_object_validation_sse_c | protection
+TestS3SSECEncryption::test_object_retrieval_sse_c | protection
+TestS3SSECEncryption::test_copy_object_with_sse_c | protection
+TestS3SSECEncryption::test_multipart_upload_sse_c | protection
+TestS3SSECEncryption::test_multipart_upload_sse_c_validation | protection
+TestS3SSECEncryption::test_sse_c_with_versioning | protection
+TestS3SSECEncryption::test_put_object_default_checksum_with_sse_c | protection
+
+# Access. No target: 21 tests, 27 records
+TestS3::test_get_bucket_policy | access
+TestS3::test_get_bucket_policy_invalid_account_id | access
+TestS3::test_put_bucket_policy | access
+TestS3::test_put_bucket_policy_expected_bucket_owner | access
+TestS3::test_put_bucket_policy_invalid_account_id | access
+TestS3::test_delete_bucket_policy | access
+TestS3::test_delete_bucket_policy_expected_bucket_owner | access
+TestS3::test_s3_multipart_upload_acls | access
+TestS3::test_s3_bucket_acl | access
+TestS3::test_s3_bucket_acl_exceptions | access
+TestS3::test_s3_object_acl | access
+TestS3::test_s3_object_acl_exceptions | access
+TestS3::test_get_object_with_anon_credentials | access
+TestS3::test_put_object_acl_on_delete_marker | access
+TestS3::test_bucket_exists | access
+TestS3::test_s3_batch_delete_public_objects_using_requests | access
+TestS3BucketOwnershipControls::test_crud_bucket_ownership_controls | access
+TestS3BucketOwnershipControls::test_bucket_ownership_controls_exc | access
+TestS3PublicAccessBlock::test_crud_public_access_block | access
+TestS3BucketPolicy::test_bucket_policy_crud | access
+TestS3BucketPolicy::test_bucket_policy_exc | access
+
+# Other: regions, websites, logging, metrics, inventory, archives and the like. No target: 38 tests, 38 records
+TestS3::test_region_header_exists_outside_us_east_1 | other
+TestS3::test_get_bucket_notification_configuration_no_such_bucket | other
+TestS3::test_create_bucket_with_eu_location_constraint | other
+TestS3::test_create_bucket_with_eu_location_constraint_raises | other
+TestS3::test_different_location_constraint | other
+TestS3::test_bucket_operation_between_regions | other
+TestS3::test_s3_request_payer | other
+TestS3::test_s3_request_payer_exceptions | other
+TestS3::test_create_bucket_with_existing_name | other
+TestS3::test_create_bucket_head_bucket | other
+TestS3::test_s3_analytics_configurations | other
+TestS3::test_s3_intelligent_tier_config | other
+TestS3::test_s3_inventory_report_crud | other
+TestS3::test_s3_put_inventory_report_exceptions | other
+TestS3::test_put_bucket_inventory_config_order | other
+TestS3DeepArchive::test_s3_get_deep_archive_object_restore | other
+TestS3StaticWebsiteHosting::test_website_hosting_no_such_website | other
+TestS3StaticWebsiteHosting::test_website_hosting_http_methods | other
+TestS3StaticWebsiteHosting::test_website_hosting_index_lookup | other
+TestS3StaticWebsiteHosting::test_website_hosting_404 | other
+TestS3StaticWebsiteHosting::test_validate_website_configuration | other
+TestS3StaticWebsiteHosting::test_crud_website_configuration | other
+TestS3BucketLogging::test_put_bucket_logging | other
+TestS3BucketLogging::test_put_bucket_logging_accept_wrong_grants | other
+TestS3BucketLogging::test_put_bucket_logging_wrong_target | other
+TestS3BucketLogging::test_put_bucket_logging_cross_locations | other
+TestS3BucketAccelerateConfiguration::test_bucket_acceleration_configuration_crud | other
+TestS3BucketAccelerateConfiguration::test_bucket_acceleration_configuration_exc | other
+TestS3MetricsConfiguration::test_put_bucket_metrics_configuration | other
+TestS3MetricsConfiguration::test_overwrite_bucket_metrics_configuration | other
+TestS3MetricsConfiguration::test_list_bucket_metrics_configurations | other
+TestS3MetricsConfiguration::test_list_bucket_metrics_configurations_paginated | other
+TestS3MetricsConfiguration::test_get_bucket_metrics_configuration | other
+TestS3MetricsConfiguration::test_get_bucket_metrics_configuration_not_exist | other
+TestS3MetricsConfiguration::test_delete_metrics_configuration | other
+TestS3MetricsConfiguration::test_delete_metrics_configuration_twice | other
+TestS3ListBuckets::test_list_buckets_by_bucket_region | other
+TestS3ListBuckets::test_list_buckets_region_validation | other
+
+# Left out: 21 tests, 21 records
+TestS3::test_copy_object_kms | left out | Needs a key of AWS KMS
+TestS3::test_s3_copy_object_in_place_with_encryption | left out | Needs a key of AWS KMS
+TestS3::test_set_external_hostname | left out | Judges a setting of LocalStack
+TestS3::test_s3_lambda_integration | left out | Needs AWS Lambda
+TestS3::test_bucket_does_not_exist | left out | Needs a domain name for each bucket
+TestS3::test_bucket_name_with_dots | left out | Needs a domain name for each bucket
+TestS3::test_s3_batch_delete_objects_using_requests_with_acl | left out | Skipped by LocalStack, and its record is empty
+TestS3::test_s3_sse_validate_kms_key | left out | Needs a key of AWS KMS
+TestS3::test_s3_sse_validate_kms_key_state | left out | Needs a key of AWS KMS
+TestS3::test_s3_multipart_upload_sse | left out | Needs a key of AWS KMS
+TestS3::test_s3_sse_bucket_key_default | left out | Needs a key of AWS KMS
+TestS3::test_s3_sse_default_kms_key | left out | Needs a key of AWS KMS
+TestS3::test_s3_get_object_headers | left out | Reads a file of another LocalStack test
+TestS3PresignedUrl::test_presigned_url_v4_x_amz_in_qs | left out | Needs AWS Lambda
+TestS3BucketReplication::test_replication_config_without_filter | left out | Needs a role of AWS IAM
+TestS3BucketReplication::test_replication_config | left out | Needs a role of AWS IAM
+TestS3PresignedPost::test_presigned_post_with_different_user_credentials | left out | Needs a role of AWS IAM
+TestS3BucketEncryption::test_s3_bucket_encryption_sse_kms | left out | Needs a key of AWS KMS
+TestS3BucketEncryption::test_s3_bucket_encryption_sse_kms_aws_managed_key | left out | Needs a key of AWS KMS
+TestS3BucketNotificationConfiguration::test_bucket_notification_with_missing_values_in_rule | left out | Needs a queue of AWS SQS
+TestS3BucketNotificationConfiguration::test_bucket_notification_with_invalid_filter_rules | left out | Needs a queue of AWS SQS

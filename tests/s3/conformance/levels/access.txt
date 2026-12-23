@@ -1,0 +1,129 @@
+# Access: 77 counted tests of 122. ACLs, policies, public access and several accounts. No target: run it to see the answers, not to pass it.
+# name | status | reason | evidence
+# A name alone is a counted test that runs as the suite ships it. "record" is an answer LocalStack recorded from AWS.
+# aws-emulator-evaluation-suite holds exchanges with AWS that AWS published.
+
+test_100_continue
+test_access_bucket_private_object_private
+test_access_bucket_private_object_publicread
+test_access_bucket_private_object_publicreadwrite
+test_access_bucket_private_objectv2_private
+test_access_bucket_private_objectv2_publicread
+test_access_bucket_private_objectv2_publicreadwrite
+test_access_bucket_publicread_object_private
+test_access_bucket_publicread_object_publicread
+test_access_bucket_publicread_object_publicreadwrite
+test_access_bucket_publicreadwrite_object_private
+test_access_bucket_publicreadwrite_object_publicread
+test_access_bucket_publicreadwrite_object_publicreadwrite
+test_block_public_object_canned_acls
+test_block_public_policy
+test_block_public_policy_with_principal
+test_block_public_put_bucket_acls
+test_block_public_restrict_public_buckets
+test_bucket_acl_canned_private_to_private
+test_bucket_acl_revoke_all
+test_bucket_concurrent_set_canned_acl
+test_bucket_create_delete_bucket_ownership
+test_bucket_create_exists_nonowner
+test_bucket_list_objects_anonymous
+test_bucket_listv2_objects_anonymous
+test_bucket_policy
+test_bucket_policy_acl
+test_bucket_policy_allow_notprincipal
+test_bucket_policy_another_bucket
+test_bucket_policy_get_obj_acl_existing_tag
+test_bucket_policy_get_obj_existing_tag
+test_bucket_policy_get_obj_tagging_existing_tag
+test_bucket_policy_multipart
+test_bucket_policy_put_obj_acl
+test_bucket_policy_put_obj_copy_source
+test_bucket_policy_put_obj_copy_source_meta
+test_bucket_policy_put_obj_kms_noenc
+test_bucket_policy_put_obj_kms_s3
+test_bucket_policy_put_obj_request_obj_tag
+test_bucket_policy_put_obj_s3_incorrect_algo_sse_s3
+test_bucket_policy_put_obj_s3_kms
+test_bucket_policy_put_obj_s3_noenc
+test_bucket_policy_put_obj_tagging_existing_tag
+test_bucket_policy_set_condition_operator_end_with_IfExists
+test_bucket_policy_upload_part_copy
+test_bucket_put_bad_canned_acl
+test_bucketv2_policy
+test_bucketv2_policy_acl
+test_bucketv2_policy_another_bucket
+test_delete_tags_obj_public
+test_expected_bucket_owner
+test_get_nonpublicpolicy_principal_bucket_policy_status
+test_get_public_block_deny_bucket_policy
+test_get_tags_acl_public
+test_head_object_404_with_policy_prefix
+test_ignore_public_acls
+test_multipart_upload_on_a_bucket_with_policy
+test_object_acl_create_contentlength_none
+test_object_anon_put_write_access
+test_object_copy_canned_acl
+test_object_copy_not_owned_bucket
+test_object_delete_key_bucket_gone
+test_object_put_acl_mtime
+test_object_raw_get
+test_object_raw_get_bucket_acl
+test_object_raw_get_bucket_gone
+test_object_raw_get_object_acl
+test_object_raw_get_object_gone
+test_post_object_anonymous_request
+test_post_object_set_invalid_success_code
+test_post_object_set_success_code
+test_post_object_success_redirect_action
+test_post_object_tags_anonymous_request
+test_put_get_delete_public_block
+test_put_public_block
+test_put_tags_acl_public
+test_set_get_del_bucket_policy
+
+test_bucket_acl_canned | unjudged | The suite expects something else than AWS answers. No correction is written, because Gobag has no target here
+test_bucket_acl_canned_authenticatedread | unjudged | The suite expects something else than AWS answers. No correction is written, because Gobag has no target here
+test_bucket_acl_canned_publicreadwrite | unjudged | The suite expects something else than AWS answers. No correction is written, because Gobag has no target here
+test_bucket_acl_default | unjudged | The suite expects something else than AWS answers. No correction is written, because Gobag has no target here
+test_bucket_acl_grant_email_not_exist | unjudged | The suite expects something else than AWS answers. No correction is written, because Gobag has no target here
+test_bucket_acl_grant_nonexist_user | unjudged | The suite expects something else than AWS answers. No correction is written, because Gobag has no target here
+test_bucket_policy_put_obj_grant | unjudged | The suite expects something else than AWS answers. No correction is written, because Gobag has no target here
+test_bucket_recreate_new_acl | unjudged | AWS documents that the owner may create a bucket again in us-east-1, which sets its ACL anew. The suite expects 409 | https://docs.aws.amazon.com/AmazonS3/latest/API/API_CreateBucket.html
+test_bucket_recreate_overwrite_acl | unjudged | AWS documents that the owner may create a bucket again in us-east-1, which sets its ACL anew. The suite expects 409 | https://docs.aws.amazon.com/AmazonS3/latest/API/API_CreateBucket.html
+test_create_bucket_bucket_owner_enforced | unjudged | The suite expects something else than AWS answers. No correction is written, because Gobag has no target here
+test_create_bucket_bucket_owner_preferred | unjudged | The suite expects something else than AWS answers. No correction is written, because Gobag has no target here
+test_create_bucket_object_writer | unjudged | The suite expects something else than AWS answers. No correction is written, because Gobag has no target here
+test_get_authpublic_acl_bucket_policy_status | unjudged | The suite expects something else than AWS answers. No correction is written, because Gobag has no target here
+test_get_bucket_policy_status | unjudged | The suite expects something else than AWS answers. No correction is written, because Gobag has no target here
+test_get_nonpublicpolicy_acl_bucket_policy_status | unjudged | The suite expects something else than AWS answers. No correction is written, because Gobag has no target here
+test_get_public_acl_bucket_policy_status | unjudged | The suite expects something else than AWS answers. No correction is written, because Gobag has no target here
+test_get_publicpolicy_acl_bucket_policy_status | unjudged | The suite expects something else than AWS answers. No correction is written, because Gobag has no target here
+test_get_undefined_public_block | unjudged | The suite expects something else than AWS answers. No correction is written, because Gobag has no target here
+test_list_multipart_upload_owner | unjudged | The suite expects something else than AWS answers. No correction is written, because Gobag has no target here
+test_object_acl_canned | unjudged | The suite expects something else than AWS answers. No correction is written, because Gobag has no target here
+test_object_acl_canned_authenticatedread | unjudged | The suite expects something else than AWS answers. No correction is written, because Gobag has no target here
+test_object_acl_canned_bucketownerfullcontrol | unjudged | The suite expects something else than AWS answers. No correction is written, because Gobag has no target here
+test_object_acl_canned_bucketownerread | unjudged | The suite expects something else than AWS answers. No correction is written, because Gobag has no target here
+test_object_acl_canned_during_create | unjudged | The suite expects something else than AWS answers. No correction is written, because Gobag has no target here
+test_object_acl_canned_publicreadwrite | unjudged | The suite expects something else than AWS answers. No correction is written, because Gobag has no target here
+test_object_acl_default | unjudged | The suite expects something else than AWS answers. No correction is written, because Gobag has no target here
+test_object_acl_full_control_verify_attributes | unjudged | The suite expects something else than AWS answers. No correction is written, because Gobag has no target here
+test_object_copy_not_owned_object_bucket | unjudged | The suite expects something else than AWS answers. No correction is written, because Gobag has no target here
+test_put_bucket_acl_grant_group_read | unjudged | The suite expects something else than AWS answers. No correction is written, because Gobag has no target here
+test_put_bucket_ownership_bucket_owner_enforced | unjudged | The suite expects something else than AWS answers. No correction is written, because Gobag has no target here
+test_put_bucket_ownership_bucket_owner_preferred | unjudged | The suite expects something else than AWS answers. No correction is written, because Gobag has no target here
+test_put_bucket_ownership_object_writer | unjudged | The suite expects something else than AWS answers. No correction is written, because Gobag has no target here
+test_versioned_object_acl | unjudged | The suite expects something else than AWS answers. No correction is written, because Gobag has no target here
+test_versioned_object_acl_no_version_specified | unjudged | The suite expects something else than AWS answers. No correction is written, because Gobag has no target here
+
+test_bucket_create_bad_authorization_empty | left out | The client library cannot send this request
+test_bucket_create_bad_authorization_invalid_aws2 | left out | Signs the headers with version 2, which is outside the scope of Gobag
+test_bucket_create_bad_authorization_none | left out | The client library cannot send this request
+test_bucket_policy_different_tenant | left out | Uses tenants, which exist only in Ceph
+test_bucket_policy_tenanted_bucket | left out | Uses tenants, which exist only in Ceph
+test_cors_presigned_put_object_tenant_with_acl | left out | Uses tenants, which exist only in Ceph
+test_object_create_bad_authorization_empty | left out | The client library cannot send this request
+test_object_create_bad_authorization_incorrect_aws2 | left out | Signs the headers with version 2, which is outside the scope of Gobag
+test_object_create_bad_authorization_invalid_aws2 | left out | Signs the headers with version 2, which is outside the scope of Gobag
+test_object_create_bad_authorization_none | left out | The client library cannot send this request
+test_object_presigned_put_object_with_acl_tenant | left out | Uses tenants, which exist only in Ceph

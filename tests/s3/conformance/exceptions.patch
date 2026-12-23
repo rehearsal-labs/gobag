@@ -1,0 +1,39 @@
+Two exceptions of Gobag's own server change what three tests expect: any access key is accepted. The rules and the reasons
+are in exceptions.txt. Applied after corrections.patch, and only with --rules gobag.
+
+diff --git a/s3tests/functional/test_s3.py b/s3tests/functional/test_s3.py
+index b73389f..fe67b77 100644
+--- a/s3tests/functional/test_s3.py
++++ b/s3tests/functional/test_s3.py
+@@ -2064,7 +2064,8 @@ def test_post_object_authenticated_request_bad_access_key():
+     ("Content-Type" , "text/plain"),('file', ('bar'))])
+ 
+     r = requests.post(url, files=payload, verify=get_config_ssl_verify())
+-    assert r.status_code == 403
++    assert r.status_code == 204
++    assert client.get_object(Bucket=bucket_name, Key='foo.txt')['Body'].read() == b'bar'
+ 
+ def test_post_object_set_success_code():
+     bucket_name = get_new_bucket_name()
+@@ -2382,7 +2383,8 @@ def test_post_object_invalid_access_key():
+     ("Content-Type" , "text/plain"),('file', ('bar'))])
+ 
+     r = requests.post(url, files=payload, verify=get_config_ssl_verify())
+-    assert r.status_code == 403
++    assert r.status_code == 204
++    assert client.get_object(Bucket=bucket_name, Key=r'\$foo.txt')['Body'].read() == b'bar'
+ 
+ def test_post_object_invalid_date_format():
+     bucket_name = get_new_bucket()
+@@ -5388,9 +5390,8 @@ def test_list_buckets_anonymous():
+ 
+ def test_list_buckets_invalid_auth():
+     bad_auth_client = get_bad_auth_client()
+-    e = assert_raises(ClientError, bad_auth_client.list_buckets)
+-    status, error_code = _get_status_and_error_code(e.response)
+-    assert status == 403
++    response = bad_auth_client.list_buckets()
++    assert response['ResponseMetadata']['HTTPStatusCode'] == 200
+ 
+ def test_list_buckets_bad_auth():
+     main_access_key = get_main_aws_access_key()
