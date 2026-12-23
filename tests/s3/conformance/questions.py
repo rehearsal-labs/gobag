@@ -64,6 +64,16 @@ def test_complete_twice(s3_bucket):
     ask(s3.complete_multipart_upload, **finished)
 
 
+def test_write_during_an_upload(s3_bucket):
+    """In a bucket without versioning, which object is current when a plain write lands between the start of a multipart
+    upload and its completion? AWS's guide says only that the other request might take precedence. Our server lets the
+    completed upload win."""
+    finished = upload(s3_bucket, 'key')
+    s3.put_object(Bucket=s3_bucket, Key='key', Body=b'plain')
+    s3.complete_multipart_upload(**finished)
+    s3.get_object(Bucket=s3_bucket, Key='key')
+
+
 def test_unknown_expectation(s3_bucket):
     """What does an Expect header other than 100-continue answer? Two tests of the Objects level wait for this."""
     requests.put(address_to_write(s3_bucket), data=b'body', headers={'Expect': '200-ok'})
