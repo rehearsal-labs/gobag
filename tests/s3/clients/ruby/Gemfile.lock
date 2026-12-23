@@ -1,0 +1,54 @@
+GEM
+  remote: https://rubygems.org/
+  specs:
+    aws-eventstream (1.4.1)
+    aws-partitions (1.1326.0)
+    aws-sdk-core (3.278.0)
+      aws-eventstream (~> 1, >= 1.4.1)
+      aws-partitions (~> 1, >= 1.992.0)
+      aws-sigv4 (~> 1.9)
+      base64
+      bigdecimal
+      jmespath (~> 1, >= 1.6.1)
+      logger
+      rexml (~> 3.4, >= 3.4.2)
+    aws-sdk-kms (1.149.0)
+      aws-sdk-core (~> 3, >= 3.278.0)
+      aws-sigv4 (~> 1.5)
+    aws-sdk-s3 (1.250.0)
+      aws-sdk-core (~> 3, >= 3.278.0)
+      aws-sdk-kms (~> 1)
+      aws-sigv4 (~> 1.5)
+    aws-sigv4 (1.12.1)
+      aws-eventstream (~> 1, >= 1.0.2)
+    base64 (0.3.0)
+    bigdecimal (4.1.4)
+    jmespath (1.7.0)
+    logger (1.7.0)
+    rexml (3.5.2)
+
+PLATFORMS
+  ruby
+  x86_64-linux
+  x86_64-linux-gnu
+
+DEPENDENCIES
+  aws-sdk-s3 (= 1.250.0)
+  rexml (= 3.5.2)
+
+CHECKSUMS
+  aws-eventstream (1.4.1) sha256=ceb6a99c61df4bb00344e54aed0351574beca24f87a0d1487d1d2ed80929ce96
+  aws-partitions (1.1326.0) sha256=c6b94c98ecb257d994d8d60e1ed961e9749c8ef787893821d6564e5fa63d2545
+  aws-sdk-core (3.278.0) sha256=dca1c81b43682a8efc15a08a513da926a68bfa1db51427d4cd5d238a012d8a85
+  aws-sdk-kms (1.149.0) sha256=3e245e309b7403b19046f1546f425a24d83ae1f94928e9e49df6d6569fa04661
+  aws-sdk-s3 (1.250.0) sha256=013492ff30cf160f759cfeb271d377c9db464fcb04112b9b289efc85dd71abdf
+  aws-sigv4 (1.12.1) sha256=6973ff95cb0fd0dc58ba26e90e9510a2219525d07620c8babeb70ef831826c00
+  base64 (0.3.0) sha256=27337aeabad6ffae05c265c450490628ef3ebd4b67be58257393227588f5a97b
+  bigdecimal (4.1.4) sha256=786b23cdc1f7d300c68400d618781cf8c812a5eceb657e7792774569a8cae593
+  bundler (4.1.2) sha256=00d5414102213caaae7b4ab058d4b921a27351ac3b87acdb261817f6dccbb667
+  jmespath (1.7.0) sha256=bc157b11bf3fd676b1156d64370f62c65d9d5a9b5dd827360957f42321d76ca7
+  logger (1.7.0) sha256=196edec7cc44b66cfb40f9755ce11b392f21f7967696af15d274dde7edff0203
+  rexml (3.5.2) sha256=29fd9a1f0562a45eb9c4244d814731bac8371e587d22bf4a10ba472222640d0a
+
+BUNDLED WITH
+  4.1.2

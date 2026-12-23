@@ -1,5 +1,6 @@
 //! The story's operations with the AWS SDK for Rust in its default configuration.
 use adapter::{Answer, Refusal, Values, serve};
+use aws_config::BehaviorVersion;
 use aws_sdk_s3::Client;
 use aws_sdk_s3::config::http::HttpResponse;
 use aws_sdk_s3::error::{DisplayErrorContext, ProvideErrorMetadata, SdkError};
@@ -85,7 +86,7 @@ async fn play(s3: Client, operation: String, v: Values) -> Answer {
         }
         "list" => {
             let request = s3.list_objects_v2().bucket(bucket).set_prefix(v.get("prefix")).set_delimiter(v.get("delimiter"));
-            let mut pages = request.into_paginator().set_page_size(v.number("page_size")).send();
+            let mut pages = request.set_max_keys(v.number("page_size")).into_paginator().send();
             let (mut keys, mut prefixes) = (vec![], vec![]);
             while let Some(page) = pages.next().await {
                 let page = page.map_err(refusal)?;
@@ -194,6 +195,6 @@ fn encoded(text: &str) -> String {
 
 #[tokio::main]
 async fn main() {
-    let s3 = Client::new(&aws_config::load_from_env().await);
+    let s3 = Client::new(&aws_config::load_defaults(BehaviorVersion::latest()).await);
     serve(|operation, values| play(s3.clone(), operation, values)).await
 }

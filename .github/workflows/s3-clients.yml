@@ -61,39 +61,8 @@ jobs:
             echo "clients=$(jq --compact-output keys_unsorted tests/s3/clients/clients.json)"
           } >> "$GITHUB_OUTPUT"
 
-  # Temporary: writes the lock files that are not in the repository yet.
-  locks:
-    runs-on: ubuntu-24.04
-    timeout-minutes: 15
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - working-directory: tests/s3/clients
-        run: |
-          for folder in boto3 engines; do
-            (cd $folder && pipx run uv pip compile --quiet --universal --python-version 3.12 --generate-hashes requirements.in -o requirements.txt)
-          done
-          sudo gem install bundler --version "$BUNDLER" --no-document
-          (cd ruby && bundle lock --add-platform x86_64-linux)
-          (cd php && composer update --no-install --quiet)
-          (cd dotnet && dotnet restore)
-          (cd rust && cargo generate-lockfile)
-          (cd java && gradle --quiet --console=plain dependencies --write-locks > /dev/null)
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: locks
-          path: |
-            tests/s3/clients/*/requirements.txt
-            tests/s3/clients/*/Gemfile.lock
-            tests/s3/clients/*/composer.lock
-            tests/s3/clients/*/packages.lock.json
-            tests/s3/clients/*/Cargo.lock
-            tests/s3/clients/*/gradle.lockfile
-          retention-days: 5
-
   client:
-    needs: [plan, locks]
+    needs: plan
     name: ${{ matrix.client }}
     strategy:
       fail-fast: false
@@ -120,19 +89,16 @@ jobs:
         with:
           go-version-file: go.mod
           cache: false
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: locks
-          path: tests/s3/clients
       - if: matrix.client == 'ruby'
         run: sudo gem install bundler --version "$BUNDLER" --no-document
       - name: Set up the client
         run: python3 tests/s3/clients/run.py "$CLIENT" --setup
       - name: Start the server
+        id: server
         run: |
           if [ "$SERVER" = rustfs ]; then
             mkdir -p build/server
-            curl -fsSLo build/rustfs.zip "$RUSTFS"
+            curl -fsSL --retry 5 --retry-all-errors -o build/rustfs.zip "$RUSTFS"
             echo "$RUSTFS_SHA256  build/rustfs.zip" | sha256sum --check --quiet
             unzip -q build/rustfs.zip -d build/server
             chmod +x build/server/rustfs
@@ -148,7 +114,7 @@ jobs:
           done
           exit $failed
       - name: Record what the client sends
-        if: always()
+        if: always() && steps.server.outcome == 'success'
         run: python3 tests/s3/clients/run.py "$CLIENT" --wire --out "build/results/$CLIENT--wire.json"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()

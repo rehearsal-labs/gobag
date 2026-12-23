@@ -65,7 +65,8 @@ $operations = [
             }
         }
     },
-    'get' => function ($v) use ($s3) { $s3->getObject(named($v) + ['SaveAs' => $v['file']]); },
+    // The SDK takes 304 for a success.
+    'get' => fn ($v) => ['status' => $s3->getObject(named($v) + ['SaveAs' => $v['file']])['@metadata']['statusCode']],
     'head' => function ($v) use ($s3) {
         $got = $s3->headObject(named($v));
         $known = array_map(fn ($name) => $got[$name] ?? null, NAMES);
@@ -93,7 +94,7 @@ $operations = [
     'create_upload' => fn ($v) => ['upload_id' => $s3->createMultipartUpload(named($v))['UploadId']],
     'upload_part' => fn ($v) => ['etag' => $s3->uploadPart(named($v) + ['Body' => file_get_contents($v['file'])])['ETag']],
     'list_parts' => fn ($v) => ['parts' => array_map(
-        fn ($one) => ['part' => $one['PartNumber'], 'etag' => $one['ETag'], 'size' => $one['Size']], $s3->listParts(named($v))['Parts'])],
+        fn ($one) => ['part' => $one['PartNumber'], 'etag' => $one['ETag'], 'size' => (int) $one['Size']], $s3->listParts(named($v))['Parts'])],
     'complete_upload' => fn ($v) => ['etag' => $s3->completeMultipartUpload(named($v) + ['MultipartUpload' => ['Parts' => array_map(
         fn ($one) => ['PartNumber' => $one['part'], 'ETag' => $one['etag']], $v['parts'])]])['ETag']],
     'abort_upload' => function ($v) use ($s3) { $s3->abortMultipartUpload(named($v)); },
@@ -129,9 +130,11 @@ $operations = [
 while (($line = fgets(STDIN)) !== false) {
     $values = json_decode($line, true);
     try {
-        $answer = ['ok' => (object) ($operations[$values['op']]($values) ?? [])];
+        $got = $operations[$values['op']]($values) ?? [];
+        $answer = ($got['status'] ?? 200) === 304 ? ['error' => ['status' => 304]] : ['ok' => (object) $got];
     } catch (Throwable $problem) {
-        $answer = ['error' => ['message' => get_class($problem) . ': ' . $problem->getMessage()]];
+        $lines = array_map(fn ($one) => basename($one['file'] ?? '') . ':' . ($one['line'] ?? ''), array_slice($problem->getTrace(), 0, 6));
+        $answer = ['error' => ['message' => get_class($problem) . ': ' . $problem->getMessage() . ' at ' . implode(', ', $lines)]];
         if ($problem instanceof AwsException) {
             $answer['error'] += ['code' => $problem->getAwsErrorCode(), 'status' => $problem->getStatusCode()];
         }

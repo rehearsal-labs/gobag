@@ -1,6 +1,10 @@
 plugins { application }
 
-repositories { mavenCentral() }
+repositories {
+    // Maven Central often answers 429 to GitHub's machines. This is Google's copy of it.
+    maven("https://maven-central.storage-download.googleapis.com/maven2/")
+    mavenCentral()
+}
 
 dependencies {
     implementation(platform("software.amazon.awssdk:bom:2.61.6"))
