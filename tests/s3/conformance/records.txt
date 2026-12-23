@@ -1,5 +1,8 @@
 # LocalStack's S3 tests with answers recorded from AWS, by level. 335 tests are replayed.
-# The files about notifications (30 records) and the tests without a record are not listed.
+# Of the 489 records, 421 are replayed. The others are 30 in the files about notifications, 21 under "Left out" at the
+# end of this file, 7 variants that need a domain name for each bucket (replayed against AWS only), 4 variants that test a
+# setting of LocalStack, and 6 without a test: 3 tests moved to another class and were recorded again, and 3 are gone.
+# The tests without a record are not listed.
 # class::test | level, or: class::test | left out | reason
 
 # Objects: 70 tests, 95 records
