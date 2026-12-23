@@ -455,6 +455,8 @@ func TestTerminal(t *testing.T) {
 		{"fg\n", "run"},
 		{"again\n", "heard again"},
 		{"\x03", "interrupts: 1"},
+		// Until the shell asks again, the command is still the one that reads what is typed.
+		{"", "$ "},
 		{"echo code $?\n", "code 3"},
 	} {
 		screen.WriteString(step.typed)
