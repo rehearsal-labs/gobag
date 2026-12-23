@@ -1,0 +1,95 @@
+name: S3
+on:
+  push:
+    branches: ['s3/**', 'feat/s3-**']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: s3-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  # The branch with our server, and the levels that it must pass in full. The other levels are shown.
+  GOBAG_REF: feat/s3-server
+  REQUIRED: objects,application
+  LEVELS: objects,application,protection-step2,protection,access,other
+
+jobs:
+  gobag:
+    name: Gobag
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: false
+      - name: Start our server
+        id: server
+        run: |
+          if ! git fetch -q --depth 1 origin "$GOBAG_REF" || ! git cat-file -e FETCH_HEAD:internal/s3/cmd/serve; then
+            echo "Nothing to judge: $GOBAG_REF has no internal/s3/cmd/serve yet." | tee -a "$GITHUB_STEP_SUMMARY"
+            exit
+          fi
+          git worktree add -q "$RUNNER_TEMP/gobag" FETCH_HEAD
+          echo "Gobag under test: $GOBAG_REF at $(git rev-parse FETCH_HEAD)" >> "$GITHUB_STEP_SUMMARY"
+          mkdir -p "$RUNNER_TEMP/server/data"
+          cd "$RUNNER_TEMP/gobag"
+          nohup go run ./internal/s3/cmd/serve -address 127.0.0.1:9000 -folder "$RUNNER_TEMP/server/data" > "$RUNNER_TEMP/server/server.log" 2>&1 &
+          for _ in $(seq 240); do
+            if grep -q ready "$RUNNER_TEMP/server/server.log"; then echo started=yes >> "$GITHUB_OUTPUT"; exit; fi
+            sleep 0.5
+          done
+          tail -20 "$RUNNER_TEMP/server/server.log"
+          exit 1
+      - name: Judge it
+        if: steps.server.outputs.started == 'yes'
+        run: tests/s3/conformance/judge.py --endpoint http://127.0.0.1:9000 --levels "$LEVELS" --required "$REQUIRED"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always() && steps.server.outputs.started == 'yes'
+        with:
+          name: s3-gobag
+          path: |
+            build/s3-judge/judge.json
+            build/s3-judge/*.log
+            ${{ runner.temp }}/server/server.log
+          retention-days: 5
+
+  # The judge must find what is known of two released servers. Otherwise its verdict on ours means little.
+  judge:
+    name: Judge (${{ matrix.server }})
+    if: github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/heads/s3/')
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - server: rustfs
+            check: --known tests/s3/conformance/servers/rustfs.txt
+          - server: seaweedfs
+            check: --must-fail tests/s3/conformance/servers/seaweedfs.txt
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: tests/s3/conformance/servers/start.sh ${{ matrix.server }} "$RUNNER_TEMP/server"
+      - name: Judge it by the rules of AWS
+        env:
+          JUDGE_ACCESS_KEY: judgeaccess
+          JUDGE_SECRET_KEY: judgesecretkey
+        run: tests/s3/conformance/judge.py --endpoint http://127.0.0.1:9000 --levels "$LEVELS" --rules aws ${{ matrix.check }}
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: s3-${{ matrix.server }}
+          path: |
+            build/s3-judge/judge.json
+            build/s3-judge/*.log
+          retention-days: 5

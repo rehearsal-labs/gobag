@@ -1,0 +1,205 @@
+# Objects: 171 counted tests of 198. Buckets, objects, listings, ranges, conditional reads and copies.
+# name | status | reason | evidence
+# A name alone is a counted test that runs as the suite ships it. "record" is an answer LocalStack recorded from AWS.
+
+test_100_continue_error_retry
+test_atomic_dual_write_1mb
+test_atomic_dual_write_4mb
+test_atomic_dual_write_8mb
+test_atomic_read_1mb
+test_atomic_read_4mb
+test_atomic_read_8mb
+test_atomic_write_1mb
+test_atomic_write_4mb
+test_atomic_write_8mb
+test_basic_key_count
+test_bucket_create_bad_contentlength_empty
+test_bucket_create_bad_contentlength_negative
+test_bucket_create_bad_contentlength_none
+test_bucket_create_bad_expect_empty
+test_bucket_create_contentlength_none
+test_bucket_create_delete
+test_bucket_create_exists
+test_bucket_create_naming_bad_short_one
+test_bucket_create_naming_bad_short_two
+test_bucket_create_naming_good_contains_hyphen
+test_bucket_create_naming_good_contains_period
+test_bucket_create_naming_good_long_63
+test_bucket_create_naming_good_starts_alpha
+test_bucket_create_naming_good_starts_digit
+test_bucket_create_special_key_names
+test_bucket_delete_nonempty
+test_bucket_delete_notexist
+test_bucket_head
+test_bucket_head_notexist
+test_bucket_list_delimiter_alt
+test_bucket_list_delimiter_basic
+test_bucket_list_delimiter_dot
+test_bucket_list_delimiter_empty
+test_bucket_list_delimiter_none
+test_bucket_list_delimiter_not_exist
+test_bucket_list_delimiter_not_skip_special
+test_bucket_list_delimiter_percentage
+test_bucket_list_delimiter_prefix
+test_bucket_list_delimiter_prefix_ends_with_delimiter
+test_bucket_list_delimiter_prefix_underscore
+test_bucket_list_delimiter_unreadable
+test_bucket_list_delimiter_whitespace
+test_bucket_list_distinct
+test_bucket_list_empty
+test_bucket_list_encoding_basic
+test_bucket_list_many
+test_bucket_list_marker_after_list
+test_bucket_list_marker_empty
+test_bucket_list_marker_none
+test_bucket_list_marker_not_in_list
+test_bucket_list_marker_unreadable
+test_bucket_list_maxkeys_invalid
+test_bucket_list_maxkeys_none
+test_bucket_list_maxkeys_one
+test_bucket_list_maxkeys_zero
+test_bucket_list_prefix_alt
+test_bucket_list_prefix_basic
+test_bucket_list_prefix_delimiter_alt
+test_bucket_list_prefix_delimiter_basic
+test_bucket_list_prefix_delimiter_delimiter_not_exist
+test_bucket_list_prefix_delimiter_prefix_delimiter_not_exist
+test_bucket_list_prefix_delimiter_prefix_not_exist
+test_bucket_list_prefix_empty
+test_bucket_list_prefix_none
+test_bucket_list_prefix_not_exist
+test_bucket_list_prefix_unreadable
+test_bucket_list_special_prefix
+test_bucket_listv2_both_continuationtoken_startafter
+test_bucket_listv2_continuationtoken
+test_bucket_listv2_continuationtoken_empty
+test_bucket_listv2_delimiter_alt
+test_bucket_listv2_delimiter_basic
+test_bucket_listv2_delimiter_dot
+test_bucket_listv2_delimiter_empty
+test_bucket_listv2_delimiter_none
+test_bucket_listv2_delimiter_not_exist
+test_bucket_listv2_delimiter_percentage
+test_bucket_listv2_delimiter_prefix
+test_bucket_listv2_delimiter_prefix_ends_with_delimiter
+test_bucket_listv2_delimiter_prefix_underscore
+test_bucket_listv2_delimiter_unreadable
+test_bucket_listv2_delimiter_whitespace
+test_bucket_listv2_encoding_basic
+test_bucket_listv2_fetchowner_defaultempty
+test_bucket_listv2_fetchowner_empty
+test_bucket_listv2_fetchowner_notempty
+test_bucket_listv2_many
+test_bucket_listv2_maxkeys_none
+test_bucket_listv2_maxkeys_one
+test_bucket_listv2_maxkeys_zero
+test_bucket_listv2_prefix_alt
+test_bucket_listv2_prefix_basic
+test_bucket_listv2_prefix_delimiter_alt
+test_bucket_listv2_prefix_delimiter_basic
+test_bucket_listv2_prefix_delimiter_delimiter_not_exist
+test_bucket_listv2_prefix_delimiter_prefix_delimiter_not_exist
+test_bucket_listv2_prefix_delimiter_prefix_not_exist
+test_bucket_listv2_prefix_empty
+test_bucket_listv2_prefix_none
+test_bucket_listv2_prefix_not_exist
+test_bucket_listv2_prefix_unreadable
+test_bucket_listv2_startafter_after_list
+test_bucket_listv2_startafter_not_in_list
+test_bucket_listv2_startafter_unreadable
+test_bucket_notexist
+test_bucket_recreate_not_overriding
+test_buckets_create_then_list
+test_buckets_list_ctime
+test_bucketv2_notexist
+test_copy_object_ifmatch_failed
+test_copy_object_ifmatch_good
+test_copy_object_ifnonematch_failed
+test_copy_object_ifnonematch_good
+test_get_object_ifmatch_failed
+test_get_object_ifmatch_good
+test_get_object_ifmodifiedsince_failed
+test_get_object_ifmodifiedsince_good
+test_get_object_ifnonematch_failed
+test_get_object_ifnonematch_good
+test_get_object_ifunmodifiedsince_failed
+test_get_object_ifunmodifiedsince_good
+test_list_buckets_paginated | as shipped | Needs an account without buckets, so it runs alone, before the others
+test_multi_object_delete
+test_multi_object_delete_key_limit
+test_multi_objectv2_delete
+test_multi_objectv2_delete_key_limit
+test_object_copy_16m
+test_object_copy_bucket_not_found
+test_object_copy_diff_bucket
+test_object_copy_key_not_found
+test_object_copy_replacing_metadata
+test_object_copy_retaining_metadata
+test_object_copy_same_bucket
+test_object_copy_to_itself
+test_object_copy_to_itself_with_metadata
+test_object_copy_verify_contenttype
+test_object_copy_zero_size
+test_object_create_bad_contentlength_empty
+test_object_create_bad_contentlength_negative
+test_object_create_bad_contenttype_empty
+test_object_create_bad_contenttype_invalid
+test_object_create_bad_contenttype_none
+test_object_create_bad_expect_empty
+test_object_create_bad_expect_none
+test_object_create_bad_md5_bad
+test_object_create_bad_md5_empty
+test_object_create_bad_md5_invalid_short
+test_object_create_bad_md5_none
+test_object_head_zero_bytes
+test_object_metadata_replaced_on_put
+test_object_read_not_exist
+test_object_requestid_matches_header_on_error
+test_object_set_get_metadata_none_to_empty
+test_object_set_get_metadata_none_to_good
+test_object_set_get_metadata_overwrite_to_empty
+test_object_write_cache_control
+test_object_write_check_etag
+test_object_write_expires
+test_object_write_file
+test_object_write_read_update_read_delete
+test_object_write_to_nonexist_bucket
+test_put_object_ifmatch_failed
+test_ranged_big_request_response_code
+test_ranged_request_empty_object
+test_ranged_request_invalid_range
+test_ranged_request_response_code
+test_ranged_request_return_trailing_bytes_response_code
+test_ranged_request_skip_leading_bytes_response_code
+
+test_bucket_list_return_data | corrected | Owner holds only ID | record TestS3::test_s3_object_acl get-object-acl-default, TestS3ListObjects::test_list_objects_next_marker list-objects-all
+test_object_set_get_unicode_metadata | corrected | Metadata outside ASCII is returned as RFC 2047 text | record TestS3PresignedUrl::test_put_unicode_metadata_with_sig_s3 head_object, https://docs.aws.amazon.com/AmazonS3/latest/userguide/UsingMetadata.html
+
+test_bucket_create_bad_expect_mismatch | unknown | How AWS answers an unknown Expect header is not known
+test_object_create_bad_expect_mismatch | unknown | How AWS answers an unknown Expect header is not known
+test_object_write_with_chunked_transfer_encoding | unknown | How AWS answers chunked transfer without a length is not known
+
+test_bucket_create_bad_date_after_today_aws2 | left out | Signs the headers with version 2, which is outside the scope of Gobag
+test_bucket_create_bad_date_before_epoch_aws2 | left out | Signs the headers with version 2, which is outside the scope of Gobag
+test_bucket_create_bad_date_before_today_aws2 | left out | Signs the headers with version 2, which is outside the scope of Gobag
+test_bucket_create_bad_date_empty_aws2 | left out | Signs the headers with version 2, which is outside the scope of Gobag
+test_bucket_create_bad_date_invalid_aws2 | left out | Signs the headers with version 2, which is outside the scope of Gobag
+test_bucket_create_bad_date_none_aws2 | left out | Signs the headers with version 2, which is outside the scope of Gobag
+test_bucket_create_bad_ua_empty_aws2 | left out | Signs the headers with version 2, which is outside the scope of Gobag
+test_bucket_create_bad_ua_none_aws2 | left out | Signs the headers with version 2, which is outside the scope of Gobag
+test_bucket_get_location | left out | Expects the region name of the Ceph configuration
+test_get_object_torrent | left out | Expects an answer that only Ceph gives
+test_object_create_amz_date_and_no_date | left out | The client library cannot send this request
+test_object_create_bad_contentlength_mismatch_below_aws2 | left out | Signs the headers with version 2, which is outside the scope of Gobag
+test_object_create_bad_contentlength_none | left out | The client library cannot send this request
+test_object_create_bad_date_after_end_aws2 | left out | Signs the headers with version 2, which is outside the scope of Gobag
+test_object_create_bad_date_before_epoch_aws2 | left out | Signs the headers with version 2, which is outside the scope of Gobag
+test_object_create_bad_date_before_today_aws2 | left out | Signs the headers with version 2, which is outside the scope of Gobag
+test_object_create_bad_date_empty_aws2 | left out | Signs the headers with version 2, which is outside the scope of Gobag
+test_object_create_bad_date_invalid_aws2 | left out | Signs the headers with version 2, which is outside the scope of Gobag
+test_object_create_bad_date_none_aws2 | left out | Signs the headers with version 2, which is outside the scope of Gobag
+test_object_create_bad_md5_invalid_garbage_aws2 | left out | Signs the headers with version 2, which is outside the scope of Gobag
+test_object_create_bad_ua_empty_aws2 | left out | Signs the headers with version 2, which is outside the scope of Gobag
+test_object_create_bad_ua_none_aws2 | left out | Signs the headers with version 2, which is outside the scope of Gobag
+test_object_create_date_and_amz_date | left out | The client library cannot send this request
+test_object_read_unreadable | left out | Expects an answer that only Ceph gives
