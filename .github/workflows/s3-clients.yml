@@ -22,6 +22,8 @@ env:
   SERVER_REF: feat/s3-server
   RUSTFS: https://github.com/rustfs/rustfs/releases/download/1.1.0/rustfs-linux-x86_64-gnu-v1.1.0.zip
   RUSTFS_SHA256: 09ff3c593fea638645f071605716335203fc10c4fa6ee7b3855dc3be14819068
+  # The Ruby on GitHub's machines comes without Bundler.
+  BUNDLER: 4.1.2
   AWS_ENDPOINT_URL_S3: http://127.0.0.1:9000
   AWS_ACCESS_KEY_ID: gobag
   AWS_REGION: us-east-1
@@ -72,7 +74,8 @@ jobs:
           for folder in boto3 engines; do
             (cd $folder && pipx run uv pip compile --quiet --universal --python-version 3.12 --generate-hashes requirements.in -o requirements.txt)
           done
-          (cd ruby && bundle lock --add-platform x86_64-linux && cat Gemfile.lock)
+          sudo gem install bundler --version "$BUNDLER" --no-document
+          (cd ruby && bundle lock --add-platform x86_64-linux)
           (cd php && composer update --no-install --quiet)
           (cd dotnet && dotnet restore)
           (cd rust && cargo generate-lockfile)
@@ -121,6 +124,8 @@ jobs:
         with:
           name: locks
           path: tests/s3/clients
+      - if: matrix.client == 'ruby'
+        run: sudo gem install bundler --version "$BUNDLER" --no-document
       - name: Set up the client
         run: python3 tests/s3/clients/run.py "$CLIENT" --setup
       - name: Start the server
@@ -165,7 +170,10 @@ jobs:
         with:
           pattern: result-*
           path: build/results
-      - run: python3 tests/s3/clients/table.py build/results | tee build/table.md >> "$GITHUB_STEP_SUMMARY"
+      - run: |
+          mkdir -p build/results
+          python3 tests/s3/clients/table.py build/results > build/table.md
+          cat build/table.md >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: table
