@@ -60,6 +60,7 @@ type bucket struct {
 	cors       []corsRule
 	tags       []tag
 	encryption *encryptionRule // nil until somebody sets one
+	lifecycle  *lifecycle
 	versioning versioning
 	locks      *lockConfiguration   // is nil in a bucket without object lock
 	deleted    bool                 // A request that found the bucket earlier may still hold it.
