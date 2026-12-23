@@ -77,6 +77,8 @@ func TestForms(t *testing.T) {
 	refuse(403, "SignatureDoesNotMatch", "", change("x-amz-signature", strings.Repeat("0", 64))...)
 	refuse(403, "AccessDenied", `Invalid according to Policy: Policy Condition failed: ["starts-with", "$key", "folder/"]`, change("key", "elsewhere")...)
 	refuse(403, "AccessDenied", `Invalid according to Policy: Policy Condition failed: ["eq", "$acl", "public-read"]`, change("acl", "private")...)
+	refuse(403, "AccessDenied", `Invalid according to Policy: Policy Condition failed: ["starts-with", "$x-amz-server-side-encryption", ""]`,
+		signForm(pair, encodePolicy(soon, `["starts-with", "$x-amz-server-side-encryption", ""]`), "key", "a", "file/a", "a")...)
 	refuse(403, "AccessDenied", "Invalid according to Policy: Extra input fields: Cache-Control", append([]string{"Cache-Control", "no-store"}, change("acl", "public-read")...)...)
 	refuse(403, "AccessDenied", "Invalid according to Policy: Policy Condition failed: ", append([]string{"ACL", "private"}, change("acl", "public-read")...)...)
 	refuse(400, "EntityTooLarge", "", change(`file/C:\pictures\a b.png`, "more than ten")...)

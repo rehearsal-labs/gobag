@@ -78,6 +78,15 @@ def test_checksum_in_a_browser_form(s3_bucket):
         requests.post(form['url'], data=form['fields'], files={'file': b'abc'})
 
 
+def test_policy_condition_on_a_field_that_is_not_sent(s3_bucket):
+    """Does a browser form fail when its policy has a starts-with condition, with an empty value, on a field that the form
+    does not send? A user quoted a 403 for the field utf8 in 2017. The counted test
+    test_sse_s3_default_post_object_authenticated_request expected success for the encryption field."""
+    for field in 'x-amz-server-side-encryption', 'x-amz-meta-note':
+        form = s3.generate_presigned_post(s3_bucket, 'key', Conditions=[['starts-with', f'${field}', '']])
+        requests.post(form['url'], data=form['fields'], files={'file': b'abc'})
+
+
 def test_malformed_checksum_of_the_whole_object(s3_bucket):
     """What does CompleteMultipartUpload answer to a whole-object checksum that is no checksum? A wrong one is BadDigest."""
     ask(s3.complete_multipart_upload, **upload(s3_bucket, 'key', ChecksumAlgorithm='SHA256'), ChecksumSHA256='bad')
