@@ -31,7 +31,14 @@ type form struct {
 	file   *multipart.Part
 }
 
-func init() { serve("PostObject", postObject) }
+func init() {
+	serve("PostObject", postObject)
+	// A redirect adds these three to the address of the next page, which may be the bucket or, as in
+	// Amazon's own example, an object in it.
+	for _, name := range []string{"GetObject", "HeadObject", "ListObjects", "ListObjectsV2"} {
+		accept(name, "bucket", "key", "etag")
+	}
+}
 
 func postObject(c *call) error {
 	bucket, err := c.server.store.bucket(c.bucket)

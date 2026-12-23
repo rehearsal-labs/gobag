@@ -163,6 +163,14 @@ func TestFormBodies(t *testing.T) {
 		c.upload("key", "a/b", "success_action_status", "201", "success_action_redirect", page, "file", "body").expect(303, "").
 			expectHeaders("Location", next+"bucket=bucket&key=a%2Fb&etag=%22841a2d689ad86bd1611447453c22c6fc%22")
 	}
+	// The browser may be sent on to the bucket or to an object in it.
+	for _, next := range []string{"/bucket", "/bucket?list-type=2", "/bucket/a/b"} {
+		separator := "?"
+		if strings.Contains(next, "?") {
+			separator = "&"
+		}
+		c.do("GET", next+separator+"bucket=bucket&key=a%2Fb&etag=%22841a2d689ad86bd1611447453c22c6fc%22", "").expect(200, "")
+	}
 	c.upload("key", "summed", "x-amz-checksum-crc32", "AAAAAA==", "file", "body").expect(400, "BadDigest")
 	sum := newSums("CRC32")
 	sum.Write([]byte("body"))
