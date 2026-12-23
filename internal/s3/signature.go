@@ -5,8 +5,10 @@ import (
 	"crypto/hmac"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"net/http"
+	"net/mail"
 	"net/url"
 	"slices"
 	"strconv"
@@ -39,11 +41,6 @@ func (s *signature) scope() string {
 	return strings.Join([]string{s.day, s.region, s.service, "aws4_request"}, "/")
 }
 
-// isSignatureParameter names the parameters of the older signature version, which start without x-.
-func isSignatureParameter(name string) bool {
-	return name == "AWSAccessKeyId" || name == "Signature" || name == "Expires"
-}
-
 // authenticate reads the signature from the header or from the query, and checks it when it was made
 // with the key pair that Gobag gave out.
 func (c *call) authenticate() error {
@@ -52,16 +49,18 @@ func (c *call) authenticate() error {
 	if _, found := c.parameter("X-Amz-Signature"); found {
 		presigned = true
 	}
-	_, older := c.parameter("Signature")
+	older := c.isOlderAddress()
 	switch {
 	case header != "" && (presigned || older):
 		return invalidArgument("Only one auth mechanism allowed; only the X-Amz-Algorithm query parameter, Signature query string parameter or the Authorization header should be specified", "Authorization", header)
-	case older || strings.HasPrefix(header, "AWS "):
-		return unsupported("signature version 2")
+	case strings.HasPrefix(header, "AWS "):
+		return c.authenticateOlderHeader(strings.TrimPrefix(header, "AWS "))
 	case strings.HasPrefix(header, "AWS4-ECDSA") || strings.HasPrefix(algorithm, "AWS4-ECDSA"):
 		return unsupported("signature version 4A")
 	case presigned:
 		return c.authenticateAddress(algorithm)
+	case older:
+		return c.authenticateOlderAddress()
 	case strings.HasPrefix(header, signatureV4+" "):
 		return c.authenticateHeader(strings.TrimPrefix(header, signatureV4+" "))
 	case header != "":
@@ -93,17 +92,9 @@ func (c *call) authenticateHeader(value string) error {
 	if !c.isOurs() {
 		return nil
 	}
-	sent, err := time.Parse(signatureTime, c.request.Header.Get("X-Amz-Date"))
+	sent, err := c.signedAt()
 	if err != nil {
-		sent, err = http.ParseTime(c.request.Header.Get("Date"))
-	}
-	if err != nil {
-		return fail(http.StatusForbidden, "AccessDenied", "AWS authentication requires a valid Date or x-amz-date header")
-	}
-	if now := c.server.now(); now.Sub(sent).Abs() > maxSkew {
-		return fail(http.StatusForbidden, "RequestTimeTooSkewed", "The difference between the request time and the current time is too large.",
-			"RequestTime", sent.UTC().Format(signatureTime), "ServerTime", now.UTC().Format(time.RFC3339),
-			"MaxAllowedSkewMilliseconds", strconv.FormatInt(maxSkew.Milliseconds(), 10))
+		return err
 	}
 	c.signature.time = sent.UTC().Format(signatureTime)
 	if day := c.signature.time[:8]; day != c.signature.day {
@@ -114,6 +105,24 @@ func (c *call) authenticateHeader(value string) error {
 		return badRequest("InvalidRequest", "Missing required header for this request: x-amz-content-sha256")
 	}
 	return c.verify(payload)
+}
+
+// signedAt returns the time in the headers of a signed request, which must be close to now.
+func (c *call) signedAt() (time.Time, error) {
+	date := cmp.Or(c.request.Header.Get("X-Amz-Date"), c.request.Header.Get("Date"))
+	sent, err := time.Parse(signatureTime, date)
+	if err != nil {
+		sent, err = mail.ParseDate(date)
+	}
+	if err != nil {
+		return sent, fail(http.StatusForbidden, "AccessDenied", "AWS authentication requires a valid Date or x-amz-date header")
+	}
+	if now := c.server.now(); now.Sub(sent).Abs() > maxSkew {
+		return sent, fail(http.StatusForbidden, "RequestTimeTooSkewed", "The difference between the request time and the current time is too large.",
+			"RequestTime", sent.UTC().Format(signatureTime), "ServerTime", now.UTC().Format(time.RFC3339),
+			"MaxAllowedSkewMilliseconds", strconv.FormatInt(maxSkew.Milliseconds(), 10))
+	}
+	return sent, nil
 }
 
 func (c *call) authenticateAddress(algorithm string) error {
@@ -141,19 +150,16 @@ func (c *call) authenticateAddress(algorithm string) error {
 	}
 	seconds, err := strconv.ParseInt(fields["X-Amz-Expires"], 10, 64)
 	switch {
-	case err != nil:
+	case err != nil && !errors.Is(err, strconv.ErrRange):
 		return malformed("X-Amz-Expires should be a number")
 	case seconds < 0:
 		return malformed("X-Amz-Expires must be non-negative")
-	case seconds == 0:
-		return malformed("X-Amz-Expires must be at least 1 second")
 	case seconds > int64(maxExpiry/time.Second):
 		return malformed("X-Amz-Expires must be less than a week (in seconds); that is, the given X-Amz-Expires must be less than 604800 seconds")
 	}
 	now, expires := c.server.now(), sent.Add(time.Duration(seconds)*time.Second)
 	if now.After(expires) {
-		return fail(http.StatusForbidden, "AccessDenied", "Request has expired", "X-Amz-Expires", fields["X-Amz-Expires"],
-			"Expires", expires.UTC().Format(time.RFC3339), "ServerTime", now.UTC().Format(time.RFC3339))
+		return hasExpired(expires, now, "X-Amz-Expires", fields["X-Amz-Expires"])
 	}
 	if sent.Sub(now) > maxSkew {
 		return fail(http.StatusForbidden, "AccessDenied", "Request is not valid yet")
@@ -162,6 +168,11 @@ func (c *call) authenticateAddress(algorithm string) error {
 		return nil
 	}
 	return c.verify(cmp.Or(c.header("x-amz-content-sha256"), unsigned))
+}
+
+func hasExpired(at, now time.Time, details ...string) error {
+	return fail(http.StatusForbidden, "AccessDenied", "Request has expired",
+		append(details, "Expires", at.UTC().Format(time.RFC3339), "ServerTime", now.UTC().Format(time.RFC3339))...)
 }
 
 // read takes a credential of the form key/day/region/service/aws4_request.
@@ -201,10 +212,7 @@ func (c *call) verify(payload string) error {
 			"HeadersNotSigned", strings.Join(forgotten, ", "))
 	}
 
-	key := hash256([]byte("AWS4"+c.server.credentials.SecretAccessKey), s.day)
-	for _, part := range []string{s.region, s.service, "aws4_request"} {
-		key = hash256(key, part)
-	}
+	key := s.signingKey(c.server.credentials.SecretAccessKey)
 	// Clients sign the path as they send it, or as AWS would spell it.
 	var canonical, toSign string
 	decoded, _ := url.PathUnescape(c.path)
@@ -216,22 +224,33 @@ func (c *call) verify(payload string) error {
 			return nil
 		}
 	}
+	return s.mismatch(toSign, "CanonicalRequest", canonical, "CanonicalRequestBytes", fmt.Sprintf("% x", canonical))
+}
+
+func (s *signature) signingKey(secret string) []byte {
+	key := hash256([]byte("AWS4"+secret), s.day)
+	for _, part := range []string{s.region, s.service, "aws4_request"} {
+		key = hash256(key, part)
+	}
+	return key
+}
+
+// mismatch refuses a signature and shows what it should have covered.
+func (s *signature) mismatch(toSign string, details ...string) error {
 	return fail(http.StatusForbidden, "SignatureDoesNotMatch",
 		"The request signature we calculated does not match the signature you provided. Check your key and signing method.",
-		"AWSAccessKeyId", s.accessKey, "StringToSign", toSign, "SignatureProvided", s.value, "StringToSignBytes", fmt.Sprintf("% x", toSign),
-		"CanonicalRequest", canonical, "CanonicalRequestBytes", fmt.Sprintf("% x", canonical))
+		append([]string{"AWSAccessKeyId", s.accessKey, "StringToSign", toSign, "SignatureProvided", s.value,
+			"StringToSignBytes", fmt.Sprintf("% x", toSign)}, details...)...)
 }
 
 func (c *call) canonicalRequest(path, payload string) string {
-	// AWS sorts by name and then by value. Sorting the joined pairs would put a name behind a longer
-	// one that starts with it and goes on with "-", which is smaller than "=".
 	var parameters []parameter
 	for _, one := range c.query {
 		if one.name != "X-Amz-Signature" {
 			parameters = append(parameters, parameter{encode(one.name), encode(one.value)})
 		}
 	}
-	slices.SortFunc(parameters, func(a, b parameter) int { return cmp.Or(cmp.Compare(a.name, b.name), cmp.Compare(a.value, b.value)) })
+	slices.SortFunc(parameters, compareParameters)
 	query := make([]string, len(parameters))
 	for i, one := range parameters {
 		query[i] = one.name + "=" + one.value
@@ -252,6 +271,12 @@ func (c *call) canonicalRequest(path, payload string) string {
 		headers.WriteString(name + ":" + strings.Join(trimmed, ",") + "\n")
 	}
 	return strings.Join([]string{c.request.Method, path, strings.Join(query, "&"), headers.String(), strings.Join(c.signature.headers, ";"), payload}, "\n")
+}
+
+// compareParameters sorts as AWS does, by name and then by value. Sorting the joined pairs would put a
+// name behind a longer one that starts with it and goes on with "-", which is smaller than "=".
+func compareParameters(a, b parameter) int {
+	return cmp.Or(cmp.Compare(a.name, b.name), cmp.Compare(a.value, b.value))
 }
 
 func hash256(key []byte, value string) []byte {

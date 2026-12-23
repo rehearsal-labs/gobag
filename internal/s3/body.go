@@ -99,10 +99,7 @@ func (c *call) receive(into io.Writer, algorithm string) (received, error) {
 			return result, err
 		}
 	}
-	if claimed.value != "" && claimed.value != result.checksum.Value {
-		return result, badRequest("BadDigest", "The "+claimed.name+" you specified did not match the calculated checksum.")
-	}
-	return result, nil
+	return result, claimed.check(result.checksum)
 }
 
 func incompleteBody() error {

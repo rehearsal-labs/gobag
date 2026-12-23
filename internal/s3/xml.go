@@ -54,14 +54,16 @@ func escape(value string) string {
 func timestamp(t time.Time) string { return t.UTC().Format("2006-01-02T15:04:05.000Z") }
 
 // write answers with status 200 and a document, whose type names the element and the namespace.
-func (c *call) write(document any) error {
+func (c *call) write(document any) error { return c.writeWith(http.StatusOK, document) }
+
+func (c *call) writeWith(status int, document any) error {
 	encoded, err := xml.Marshal(document)
 	if err != nil {
 		return err
 	}
 	c.set("Content-Type", "application/xml")
 	c.set("Content-Length", strconv.Itoa(len(xmlHeader)+len(encoded)))
-	c.begin(http.StatusOK)
+	c.begin(status)
 	io.WriteString(c.answer, xmlHeader)
 	c.answer.Write(encoded)
 	return nil

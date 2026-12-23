@@ -83,6 +83,11 @@ func TestMetadata(t *testing.T) {
 		c.do("PUT", "/bucket/key", "", "x-amz-meta-text", sent).expect(200, "")
 		c.do("HEAD", "/bucket/key", "").expectHeaders("x-amz-meta-text", returned)
 	}
+	// The form in which the body travelled is no property of the object. The rest stays as it was sent.
+	for sent, returned := range map[string]string{"deflate, gzip": "deflate, gzip", "gzip, aws-chunked": "gzip", "aws-chunked, gzip": "gzip", "aws-chunked": ""} {
+		c.do("PUT", "/bucket/key", "", "Content-Encoding", sent).expect(200, "")
+		c.do("HEAD", "/bucket/key", "").expectHeaders("Content-Encoding", returned)
+	}
 	c.do("PUT", "/bucket/key", "", "x-amz-meta-long", strings.Repeat("a", 2045)).expect(400, "MetadataTooLarge")
 	c.do("PUT", "/bucket/key", "", "x-amz-storage-class", "FAST").expect(400, "InvalidStorageClass")
 	c.do("PUT", "/bucket/frozen", "", "x-amz-storage-class", "GLACIER").expect(200, "")

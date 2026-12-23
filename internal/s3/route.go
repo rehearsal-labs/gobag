@@ -18,6 +18,9 @@ const (
 	objectLevel
 )
 
+// String is how errors call it.
+func (l level) String() string { return []string{"SERVICE", "BUCKET", "OBJECT"}[l] }
+
 // operation is one entry of the table of everything S3 can be asked for.
 type operation struct {
 	name, method string
@@ -32,9 +35,6 @@ type operation struct {
 // unmodelled holds what belongs to S3 but not to Amazon's model of it.
 var unmodelled = []operation{
 	{name: "PostObject", method: http.MethodPost, level: bucketLevel},
-	{name: "preflight", method: http.MethodOptions, level: serviceLevel},
-	{name: "preflight", method: http.MethodOptions, level: bucketLevel},
-	{name: "preflight", method: http.MethodOptions, level: objectLevel},
 }
 
 // action does the work of one operation.
@@ -94,9 +94,10 @@ func (c *call) locate() error {
 	if colon := strings.LastIndexByte(host, ':'); colon >= 0 {
 		host = host[:colon]
 	}
-	bucket, inHost := strings.CutSuffix(host, ".localhost")
+	var bucket string
+	bucket, c.inHost = strings.CutSuffix(host, ".localhost")
 	key := strings.TrimPrefix(path, "/")
-	if !inHost {
+	if !c.inHost {
 		bucket, key, _ = strings.Cut(key, "/")
 	}
 	var bucketError, keyError error
@@ -105,10 +106,17 @@ func (c *call) locate() error {
 	if bucketError != nil || keyError != nil {
 		return badRequest("InvalidURI", "Couldn't parse the specified URI.", "URI", path)
 	}
-	if len(c.key) > maxKey {
-		return badRequest("KeyTooLongError", "Your key is too long", "Size", strconv.Itoa(len(c.key)), "MaxSizeAllowed", strconv.Itoa(maxKey))
+	if err := checkKey(c.key); err != nil {
+		return err
 	}
 	return c.parseQuery(query)
+}
+
+func checkKey(key string) error {
+	if len(key) > maxKey {
+		return badRequest("KeyTooLongError", "Your key is too long", "Size", strconv.Itoa(len(key)), "MaxSizeAllowed", strconv.Itoa(maxKey))
+	}
+	return nil
 }
 
 // parseQuery reads the query. An SDK that presigns an address moves headers into it, and S3 takes
@@ -165,14 +173,18 @@ func (c *call) name() (action, error) {
 		}
 	}
 	if best < 0 {
-		return nil, fail(http.StatusMethodNotAllowed, "MethodNotAllowed", "The specified method is not allowed against this resource.",
-			"Method", c.request.Method, "ResourceType", []string{"SERVICE", "BUCKET", "OBJECT"}[c.level()])
+		return nil, c.methodNotAllowed()
 	}
 	served := services[c.operation.name]
 	if served == nil || served.act == nil {
 		return nil, unsupported(c.operation.name)
 	}
 	return served.act, c.checkInputs(served.inputs)
+}
+
+func (c *call) methodNotAllowed() error {
+	return fail(http.StatusMethodNotAllowed, "MethodNotAllowed", "The specified method is not allowed against this resource.",
+		"Method", c.request.Method, "ResourceType", c.level().String())
 }
 
 // fit counts the parts of a request that ask for this operation, or is negative when it asks for
@@ -209,7 +221,7 @@ func (c *call) checkInputs(inputs []string) error {
 	operation := c.operation
 	for _, one := range c.query {
 		// S3 ignores a parameter that starts with x-, and the signature check reads its own.
-		if strings.HasPrefix(strings.ToLower(one.name), "x-") || isMovedHeader(one.name) || isSignatureParameter(one.name) {
+		if strings.HasPrefix(strings.ToLower(one.name), "x-") || isMovedHeader(one.name) || c.isSignatureParameter(one.name) {
 			continue
 		}
 		names := func(marker string) bool { name, _, _ := strings.Cut(marker, "="); return name == one.name }

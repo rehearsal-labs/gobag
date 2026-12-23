@@ -47,6 +47,7 @@ type call struct {
 
 	path        string // as it was sent
 	bucket, key string
+	inHost      bool // The bucket is in the name of the host.
 	query       []parameter
 	headers     http.Header // also holds the headers that a presigned address carries in its query
 	operation   *operation
@@ -73,6 +74,12 @@ func (c *call) serve() error {
 	if err := c.locate(); err != nil {
 		return err
 	}
+	if c.request.Method == http.MethodOptions {
+		return c.preflight()
+	}
+	if c.request.Header.Get("Origin") != "" {
+		_ = c.share() // Only the browser enforces the rules. The request goes on without the headers too.
+	}
 	act, err := c.name()
 	if err != nil {
 		return err
@@ -84,14 +91,6 @@ func (c *call) serve() error {
 		return err
 	}
 	return act(c)
-}
-
-// authorize checks access. A new AWS bucket is private to its owner, and whoever signs is the owner.
-func (c *call) authorize() error {
-	if c.signature.accessKey == "" {
-		return fail(http.StatusForbidden, "AccessDenied", "Access Denied")
-	}
-	return nil
 }
 
 // set adds a header to the answer with its name spelled as AWS does, which Go would change.

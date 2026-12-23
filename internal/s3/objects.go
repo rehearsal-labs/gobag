@@ -137,6 +137,15 @@ func putObject(c *call) error {
 	if err != nil {
 		return err
 	}
+	if err := c.keep(bucket, written, writer, body, allowed); err != nil {
+		return err
+	}
+	c.begin(http.StatusOK)
+	return nil
+}
+
+// keep publishes an object with the body that was received, and describes it in the answer.
+func (c *call) keep(bucket *bucket, written *object, writer *pieceWriter, body received, allowed condition) (err error) {
 	if written.Content, err = writer.finish(); err != nil {
 		return err
 	}
@@ -147,7 +156,6 @@ func putObject(c *call) error {
 	}
 	c.set("ETag", quote(written.ETag))
 	c.writeChecksum(written.Checksum)
-	c.begin(http.StatusOK)
 	return nil
 }
 
@@ -169,7 +177,7 @@ func readMetadata(c *call, written *object) error {
 	written.Headers, written.Metadata = map[string]string{"Content-Type": defaultType}, map[string]string{}
 	for _, name := range systemHeaders {
 		value := c.header(name)
-		if name == "Content-Encoding" {
+		if name == "Content-Encoding" && strings.Contains(value, awsChunked) {
 			// It describes only how the body travelled.
 			encodings := slices.DeleteFunc(contentEncodings(value), func(one string) bool { return one == awsChunked })
 			value = strings.Join(encodings, ",")
@@ -380,6 +388,9 @@ func (c *call) readOverrides() (map[string]string, error) {
 			return nil, invalidArgument("Header value cannot be represented using ISO-8859-1.", name, value)
 		}
 		replaced[header] = value
+	}
+	if len(replaced) > 0 && c.signature.accessKey == "" {
+		return nil, badRequest("InvalidRequest", "Request specific response headers cannot be used for anonymous GET requests.")
 	}
 	return replaced, nil
 }

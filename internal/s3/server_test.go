@@ -189,15 +189,8 @@ func TestRefusesWhatItDoesNotServe(t *testing.T) {
 		{"PUT", "/bucket/key", []string{"x-amz-server-side-encryption", "AES256"}, "x-amz-server-side-encryption"},
 		{"PUT", "/bucket/key", []string{"x-amz-write-offset-bytes", "4"}, "x-amz-write-offset-bytes"},
 		{"PUT", "/locked", []string{objectLock, "true"}, objectLock},
-		{"POST", "/bucket", nil, "PostObject"},
-		{"OPTIONS", "/bucket/key", nil, "preflight"},
-		{"GET", "/bucket", []string{"Authorization", "AWS key:signature"}, "signature version 2"},
 	} {
-		request := c.request(refused.method, refused.target, "", refused.headers...)
-		if !strings.HasPrefix(request.Header.Get("Authorization"), "AWS ") {
-			sign(request, pair, defaultRegion, time.Now())
-		}
-		if answer := c.send(request).expect(501, "NotImplemented"); !strings.Contains(answer.body, refused.lacking) {
+		if answer := c.do(refused.method, refused.target, "", refused.headers...).expect(501, "NotImplemented"); !strings.Contains(answer.body, refused.lacking) {
 			t.Errorf("%s %s: %q is not named in %s", refused.method, refused.target, refused.lacking, answer.body)
 		}
 	}

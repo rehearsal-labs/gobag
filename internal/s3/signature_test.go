@@ -190,9 +190,11 @@ func TestPresignedAddresses(t *testing.T) {
 	send("GET", address+"0", "").expect(403, "SignatureDoesNotMatch")
 	send("PUT", address, "changed").expect(403, "SignatureDoesNotMatch")
 	send("GET", strings.Replace(address, "X-Amz-Expires=60&", "", 1), "").expect(400, "AuthorizationQueryParametersError")
-	for _, seconds := range []string{"0", "-1", "604801", "soon"} {
+	for _, seconds := range []string{"-1", "604801", "99999999999999999999", "soon"} {
 		send("GET", presign(c, "GET", "/bucket/key", now, seconds), "").expect(400, "AuthorizationQueryParametersError")
 	}
+	send("GET", presign(c, "GET", "/bucket/key", now, "0"), "").expect(403, "AccessDenied")
+	send("GET", presign(c, "GET", "/bucket/key", now.Add(20*time.Minute), "60"), "").expect(403, "AccessDenied")
 	// The time limit counts for a pair that Gobag does not know, too.
 	stranger := *c
 	stranger.pair = Credentials{"another", "secret"}

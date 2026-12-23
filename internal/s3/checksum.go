@@ -158,6 +158,14 @@ func (a *algorithm) accepts(value string) bool {
 	return err == nil && len(decoded) == a.new().Size()
 }
 
+// check compares the claim with the checksum of what arrived.
+func (c claim) check(found checksum) error {
+	if c.value != "" && c.value != found.Value {
+		return badRequest("BadDigest", "The "+c.name+" you specified did not match the calculated checksum.")
+	}
+	return nil
+}
+
 // writeChecksum tells the client the checksum of an object, or of a part, which has no kind.
 func (c *call) writeChecksum(sum checksum) {
 	if sum.Algorithm != "" {

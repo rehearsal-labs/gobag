@@ -63,6 +63,7 @@ type bucket struct {
 
 	mutex    sync.RWMutex
 	acl      []grant
+	cors     []corsRule
 	deleted  bool                 // A request that found the bucket earlier may still hold it.
 	keys     []string             // sorted by their bytes
 	versions map[string][]*object // the newest first, and never empty

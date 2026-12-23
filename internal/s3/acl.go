@@ -19,8 +19,8 @@ const (
 	schemaInstance = "http://www.w3.org/2001/XMLSchema-instance"
 )
 
-// grant gives a permission to an account or to a group. Grants are kept and shown, but they open
-// nothing to other accounts, because there are none.
+// grant gives a permission to an account or to a group. All grants are kept and shown. Only those to
+// everyone open something, because there are no other accounts.
 type grant struct{ ID, URI, Permission string }
 
 var (
@@ -43,6 +43,14 @@ var (
 	}
 )
 
+// everyone names the permission that opens an operation to a request without a signature, on the object
+// for a read of it and on the bucket for the rest. Any other operation needs a signature.
+var everyone = map[string]string{
+	"GetObject": "READ", "HeadObject": "READ",
+	"HeadBucket": "READ", "ListObjects": "READ", "ListObjectsV2": "READ", "ListObjectVersions": "READ", "ListMultipartUploads": "READ",
+	"PutObject": "WRITE", "PostObject": "WRITE", "DeleteObject": "WRITE", "DeleteObjects": "WRITE",
+}
+
 func init() {
 	headers := []string{"x-amz-acl"}
 	for _, one := range grantHeaders {
@@ -59,6 +67,42 @@ func init() {
 		written.ACL, err = c.headerACL()
 		return err
 	})
+}
+
+// authorize checks access. A new AWS bucket is private to its owner, and whoever signs is the owner.
+func (c *call) authorize() error {
+	// The signature of a form is in the body, which the operation reads.
+	if c.signature.accessKey != "" || c.operation.name == "PostObject" {
+		return nil
+	}
+	return c.checkGrants()
+}
+
+// checkGrants lets a request without a signature pass if a grant to everyone covers it.
+func (c *call) checkGrants() error {
+	accessDenied := fail(http.StatusForbidden, "AccessDenied", "Access Denied")
+	needed := everyone[c.operation.name]
+	if needed == "" {
+		return accessDenied
+	}
+	bucket, err := c.server.store.bucket(c.bucket)
+	if err != nil {
+		return err
+	}
+	grants := bucket.grants()
+	if needed == "READ" && c.operation.level == objectLevel {
+		// Only somebody who may list the bucket learns that an object is missing.
+		version, _ := c.parameter("versionId")
+		if found, err := bucket.find(c.key, version); err == nil {
+			grants = found.ACL
+		}
+	}
+	if !slices.ContainsFunc(grants, func(one grant) bool {
+		return one.URI == allUsers && (one.Permission == needed || one.Permission == fullControl)
+	}) {
+		return accessDenied
+	}
+	return nil
 }
 
 // headerACL reads the ACL from the headers. It is nil when there are none.
@@ -204,10 +248,7 @@ func getBucketACL(c *call) error {
 	if err != nil {
 		return err
 	}
-	bucket.mutex.RLock()
-	grants := bucket.acl
-	bucket.mutex.RUnlock()
-	return c.writeACL(grants)
+	return c.writeACL(bucket.grants())
 }
 
 func putBucketACL(c *call) error {
@@ -222,6 +263,12 @@ func putBucketACL(c *call) error {
 	bucket.setACL(grants)
 	c.begin(http.StatusOK)
 	return nil
+}
+
+func (b *bucket) grants() []grant {
+	b.mutex.RLock()
+	defer b.mutex.RUnlock()
+	return b.acl
 }
 
 func (b *bucket) setACL(grants []grant) {
