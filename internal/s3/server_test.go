@@ -185,7 +185,6 @@ func TestRefusesWhatItDoesNotServe(t *testing.T) {
 		{"PUT", "/bucket/key?unheard-of", nil, "unheard-of"},
 		{"GET", "/bucket?location&policy", nil, "policy"},
 		{"PUT", "/bucket/key?partNumber=1", nil, "partNumber"},
-		{"PUT", "/bucket/key", []string{"x-amz-tagging", "a=b"}, "x-amz-tagging"},
 		{"PUT", "/bucket/key", []string{"x-amz-server-side-encryption", "AES256"}, "x-amz-server-side-encryption"},
 		{"PUT", "/bucket/key", []string{"x-amz-write-offset-bytes", "4"}, "x-amz-write-offset-bytes"},
 		{"PUT", "/locked", []string{objectLock, "true"}, objectLock},

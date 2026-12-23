@@ -88,7 +88,22 @@ func (c *call) lookUp(how func(*bucket, string, string) (*object, error)) (*obje
 		return nil, nil, err
 	}
 	found, err := how(bucket, c.key, version)
-	return found, bucket, err
+	if behind, isMarker := err.(*hidden); isMarker {
+		return nil, nil, c.refuseMarker(bucket, behind, version)
+	}
+	if err != nil {
+		return nil, nil, err
+	}
+	c.showVersion(bucket, found.Version)
+	return found, bucket, nil
+}
+
+// change edits the version that the request names.
+func (c *call) change(edit func(*object)) error {
+	_, _, err := c.lookUp(func(bucket *bucket, key, version string) (*object, error) {
+		return bucket.change(key, version, edit)
+	})
+	return err
 }
 
 // version returns the version that the request names, or nothing.
@@ -96,6 +111,9 @@ func (c *call) version() (string, error) {
 	version, found := c.parameter("versionId")
 	if found && version == "" {
 		return "", invalidArgument("Version id cannot be the empty string", "versionId", "")
+	}
+	if found && !isVersion(version) {
+		return "", invalidArgument("Invalid version id specified", "versionId", version)
 	}
 	return version, nil
 }
@@ -154,6 +172,7 @@ func (c *call) keep(bucket *bucket, written *object, writer *pieceWriter, body r
 		written.Content.release()
 		return err
 	}
+	c.showNewVersion(written)
 	c.set("ETag", quote(written.ETag))
 	c.writeChecksum(written.Checksum)
 	return nil
@@ -449,23 +468,33 @@ func deleteObject(c *call) error {
 	if err != nil {
 		return err
 	}
-	if err := bucket.remove(c.key, version, deleteCondition(c.header("If-Match"))); err != nil {
+	allowed := always
+	if match := c.header("If-Match"); match != "" {
+		if version != "" {
+			return unimplementedHeader("If-Match")
+		}
+		allowed = ifMatch(match, c.key)
+	}
+	affected, err := bucket.remove(c.key, version, allowed)
+	if err != nil {
 		return err
+	}
+	if affected != nil {
+		version = affected.Version
+	}
+	c.showVersion(bucket, version)
+	if affected != nil && affected.DeleteMarker {
+		c.set(deleteMarker, "true")
 	}
 	c.begin(http.StatusNoContent)
 	return nil
 }
 
-func deleteCondition(etag string) condition {
-	if etag == "" {
-		return always
-	}
-	return func(current *object) error { return ifMatch(etag, current) }
-}
-
 type deletedKey struct {
-	Key       text
-	VersionID string `xml:"VersionId,omitempty"`
+	Key                   text
+	VersionID             string `xml:"VersionId,omitempty"`
+	DeleteMarker          bool   `xml:",omitempty"`
+	DeleteMarkerVersionID string `xml:"DeleteMarkerVersionId,omitempty"`
 }
 
 type undeletedKey struct {
@@ -482,7 +511,7 @@ func deleteObjects(c *call) error {
 	}
 	var wanted struct {
 		XMLName xml.Name `xml:"Delete"`
-		Quiet   bool
+		Quiet   string
 		Object  []struct {
 			Key, ETag              string
 			VersionID              string `xml:"VersionId"`
@@ -505,20 +534,43 @@ func deleteObjects(c *call) error {
 		Error   []undeletedKey
 	}{}
 	for _, one := range wanted.Object {
+		if one.Key == "" {
+			return malformedXML()
+		}
+		if err := checkKey(one.Key); err != nil {
+			return err
+		}
 		if one.LastModifiedTime != nil || one.Size != nil {
 			return unsupported("LastModifiedTime and Size in DeleteObjects")
 		}
 	}
 	for _, one := range wanted.Object {
-		err := bucket.remove(one.Key, one.VersionID, deleteCondition(one.ETag))
-		if one.VersionID != "" && one.VersionID != nullVersion {
-			err = noSuchVersion(one.Key, one.VersionID)
-		}
+		affected, err := c.deleteOne(bucket, one.Key, one.VersionID, one.ETag)
 		if known, failed := err.(*failure); failed {
 			answer.Error = append(answer.Error, undeletedKey{text(one.Key), one.VersionID, known.code, known.message})
-		} else if !wanted.Quiet {
-			answer.Deleted = append(answer.Deleted, deletedKey{text(one.Key), one.VersionID})
+		} else if wanted.Quiet != "true" {
+			deleted := deletedKey{Key: text(one.Key), VersionID: one.VersionID}
+			if affected != nil && affected.DeleteMarker {
+				deleted.DeleteMarker, deleted.DeleteMarkerVersionID = true, affected.Version
+			}
+			answer.Deleted = append(answer.Deleted, deleted)
 		}
 	}
 	return c.write(answer)
+}
+
+// deleteOne deletes one of the objects in a list.
+func (c *call) deleteOne(bucket *bucket, key, version, etag string) (*object, error) {
+	allowed := always
+	switch {
+	case version != "" && c.signature.accessKey == "":
+		return nil, accessDenied()
+	case version != "" && !isVersion(version):
+		return nil, noSuchVersion(key, version)
+	case version != "" && etag != "":
+		return nil, fail(http.StatusNotImplemented, "NotImplemented", "A form field you provided implies functionality that is not implemented")
+	case etag != "":
+		allowed = ifMatch(etag, key)
+	}
+	return bucket.remove(key, version, allowed)
 }

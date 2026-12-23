@@ -28,8 +28,7 @@ func createMultipartUpload(c *call) error {
 	if err != nil {
 		return err
 	}
-	// The date of an object that comes in parts is the start of its upload.
-	started := &upload{id: rand.Text() + rand.Text(), draft: object{Key: c.key, Modified: time.Now().UTC().Truncate(time.Second)}, parts: uploadedParts{}}
+	started := &upload{id: rand.Text() + rand.Text(), draft: object{Key: c.key}, parts: uploadedParts{}}
 	if err := c.describe(&started.draft); err != nil {
 		return err
 	}
@@ -39,6 +38,7 @@ func createMultipartUpload(c *call) error {
 	if err := bucket.start(started); err != nil {
 		return err
 	}
+	c.showNewVersion(&started.draft)
 	if sum := started.draft.Checksum; sum.Algorithm != "" {
 		c.set(checksumChoice, sum.Algorithm)
 		c.set(checksumType, sum.Kind)
@@ -132,6 +132,7 @@ func uploadPart(c *call) error {
 	if err != nil {
 		return err
 	}
+	c.showNewVersion(&open.draft)
 	c.set("ETag", quote(kept.ETag))
 	c.writeChecksum(checksum{Algorithm: body.checksum.Algorithm, Value: body.checksum.Value})
 	c.begin(http.StatusOK)
@@ -187,6 +188,8 @@ func uploadPartCopy(c *call) error {
 	if err != nil {
 		return err
 	}
+	c.showSource(source)
+	c.showNewVersion(&open.draft)
 	return c.write(struct {
 		XMLName      xml.Name `xml:"http://s3.amazonaws.com/doc/2006-03-01/ CopyPartResult"`
 		LastModified string
@@ -230,9 +233,11 @@ func abortMultipartUpload(c *call) error {
 		return err
 	}
 	id, _ := c.parameter("uploadId")
-	if err := bucket.abort(c.key, id); err != nil {
+	ended, err := bucket.abort(c.key, id)
+	if err != nil {
 		return err
 	}
+	c.showNewVersion(&ended.draft)
 	c.begin(http.StatusNoContent)
 	return nil
 }

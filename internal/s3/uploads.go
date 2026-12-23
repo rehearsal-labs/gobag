@@ -54,6 +54,7 @@ func (b *bucket) start(added *upload) error {
 	if b.deleted {
 		return noSuchBucket(b.name)
 	}
+	b.date(&added.draft)
 	added.before = current(b.versions[added.draft.Key])
 	b.uploads[added.draft.Key] = append(b.uploads[added.draft.Key], added)
 	return nil
@@ -106,15 +107,15 @@ func (b *bucket) openParts(of *upload) uploadedParts {
 }
 
 // abort ends an upload. One that has ended before is no error.
-func (b *bucket) abort(key, id string) error {
+func (b *bucket) abort(key, id string) (*upload, error) {
 	b.mutex.Lock()
 	defer b.mutex.Unlock()
 	found := b.issued(key, id)
 	if found == nil {
-		return noSuchUpload(id)
+		return nil, noSuchUpload(id)
 	}
 	found.end()
-	return nil
+	return found, nil
 }
 
 // end lets go of the parts. The caller holds the mutex of the bucket.

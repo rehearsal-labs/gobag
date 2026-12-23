@@ -194,6 +194,7 @@ func TestCopies(t *testing.T) {
 	c.do("PUT", "/bucket/a%20b%3F", "", source...).expect(400, "InvalidRequest")
 	c.do("PUT", "/bucket/a%20b%3F", "", with(metadataDirective, "REPLACE", "x-amz-meta-color", "red")...).expect(200, "")
 	c.do("GET", "/bucket/a%20b%3F", "").expectBody("body").expectHeaders("x-amz-meta-color", "red")
+	c.do("PUT", "/other/copy", "", copySource, "bucket/a+b%3F").expect(200, "") // A plus sign stands for a space here.
 	for _, one := range []struct {
 		status        int
 		code, source  string

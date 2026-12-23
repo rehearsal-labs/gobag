@@ -15,6 +15,7 @@ const (
 	defaultRegion = "us-east-1"
 	objectLock    = "x-amz-bucket-object-lock-enabled"
 	maxBuckets    = 10000
+	minBucketName = 3
 	tokenPrefix   = "gobag:"
 )
 
@@ -243,7 +244,7 @@ func readToken(token string) (string, error) {
 	decoded, _ := base64.StdEncoding.DecodeString(token)
 	last, found := strings.CutPrefix(string(decoded), tokenPrefix)
 	if !found {
-		return "", invalidArgument("The continuation token provided is incorrect", "continuation-token", token)
+		return "", badRequest("InvalidArgument", "The continuation token provided is incorrect", "ArgumentName", "continuation-token")
 	}
 	return last, nil
 }

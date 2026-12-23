@@ -64,6 +64,9 @@ func (c *call) writeFailure(f *failure) {
 		c.begin(f.status)
 		return
 	}
+	if header := c.answer.Header(); header[deleteMarker] == nil {
+		delete(header, versionID) // An error names a version only when that is a delete marker.
+	}
 	var body bytes.Buffer
 	body.WriteString(xmlHeader + "<Error>")
 	details := append([]string{"Code", f.code, "Message", f.message}, f.details...)

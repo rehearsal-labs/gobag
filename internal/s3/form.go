@@ -61,8 +61,8 @@ func postObject(c *call) error {
 			return err
 		}
 	}
-	if sent.has("tagging") {
-		return unsupported("the form field tagging")
+	if sent.has(tagging) {
+		return unsupported("the form field " + tagging) // S3 documents only the field without the prefix.
 	}
 
 	// From here on it is an upload like any other.
@@ -78,6 +78,11 @@ func postObject(c *call) error {
 	written := &object{Key: c.key}
 	if err := c.describe(written); err != nil {
 		return err
+	}
+	if sent.has("tagging") {
+		if written.Tags, err = formTags(sent.field("tagging")); err != nil {
+			return err
+		}
 	}
 	for _, one := range sent.fields {
 		// Unlike in a header, S3 takes the metadata of a form literally.

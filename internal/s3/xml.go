@@ -84,6 +84,15 @@ func (c *call) document(into any) (bool, error) {
 	return true, nil
 }
 
+// configuration is document for a request that sets something, and so needs a body.
+func (c *call) configuration(into any) error {
+	found, err := c.document(into)
+	if err == nil && !found {
+		return badRequest("MissingRequestBodyError", "Request Body is empty")
+	}
+	return err
+}
+
 // limited is a buffer that refuses more than its limit.
 type limited struct {
 	*bytes.Buffer

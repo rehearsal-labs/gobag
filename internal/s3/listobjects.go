@@ -6,6 +6,10 @@ import (
 	"strings"
 )
 
+// optionalAttributes asks for the state of objects that are being restored from an archive. There are
+// none here, so that the lines of a listing stay as they are.
+const optionalAttributes = "x-amz-optional-object-attributes"
+
 func init() {
 	serve("ListObjects", listObjects, "delimiter", "encoding-type", "marker", "max-keys", "prefix")
 	serve("ListObjectsV2", listObjectsV2, "continuation-token", "delimiter", "encoding-type", "fetch-owner", "max-keys", "prefix", "start-after")
@@ -70,8 +74,14 @@ func (c *call) readListing(limitName string) (listing, spelling, error) {
 	if encoded && !strings.EqualFold(encoding, "url") {
 		return query, spelling{}, invalidArgument("Invalid Encoding Method specified in Request", "encoding-type", encoding)
 	}
+	if err := c.checkLimit(limitName, limit); err != nil {
+		return query, spelling{}, err
+	}
+	if wanted := c.header(optionalAttributes); wanted != "" && wanted != "RestoreStatus" {
+		return query, spelling{}, invalidArgument("Invalid attribute name specified.", optionalAttributes, wanted)
+	}
 	query.limit = min(limit, maxPage)
-	return query, spelling{encoding}, checkNumber(limitName, limit)
+	return query, spelling{encoding}, nil
 }
 
 // readNumber reads the limit or the marker of a listing, which is absent when the client gives none.
@@ -91,6 +101,17 @@ func checkNumber(name string, number int) error {
 		return invalidArgument("Argument "+name+" must be an integer between 0 and 2147483647", name, strconv.Itoa(number))
 	}
 	return nil
+}
+
+// checkLimit refuses a negative limit in the words of S3, which are not the same for every listing.
+func (c *call) checkLimit(name string, limit int) error {
+	if limit < 0 && c.operation.name == "ListObjectVersions" {
+		return badRequest("InvalidArgument", name+" cannot be negative", "ArgumentName", name)
+	}
+	if name == "max-keys" {
+		name = "maxKeys"
+	}
+	return checkNumber(name, limit)
 }
 
 // currentObjects collects a page of the objects that a read without a version would find.

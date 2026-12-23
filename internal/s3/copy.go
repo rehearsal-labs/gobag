@@ -13,10 +13,11 @@ import (
 const (
 	copySource        = "x-amz-copy-source"
 	metadataDirective = "x-amz-metadata-directive"
+	taggingDirective  = "x-amz-tagging-directive"
 )
 
 func init() {
-	serve("CopyObject", copyObject, append([]string{copySource, metadataDirective, checksumChoice, "if-match", "if-none-match"}, sourceConditions...)...)
+	serve("CopyObject", copyObject, append([]string{copySource, metadataDirective, taggingDirective, checksumChoice, "if-match", "if-none-match"}, sourceConditions...)...)
 }
 
 // readSource takes the header of a copy, which holds a bucket, a key and perhaps a version. The
@@ -24,13 +25,16 @@ func init() {
 func (c *call) readSource() (bucket, key, version string, err error) {
 	header := c.header(copySource)
 	path, version, hasVersion := strings.Cut(header, "?versionId=")
-	decoded, err := url.PathUnescape(path)
+	decoded, err := url.QueryUnescape(path) // A plus sign stands for a space, unlike in the path of an address.
 	bucket, key, found := strings.Cut(strings.TrimPrefix(decoded, "/"), "/")
 	if err != nil || !found || bucket == "" || key == "" {
 		return "", "", "", invalidArgument("Invalid copy source object key", copySource, header)
 	}
 	if hasVersion && version == "" {
 		return "", "", "", invalidArgument("Version id cannot be the empty string", "versionId", "")
+	}
+	if hasVersion && !isVersion(version) {
+		return "", "", "", badRequest("InvalidRequest", "Invalid Request")
 	}
 	return bucket, key, version, nil
 }
@@ -47,6 +51,12 @@ func (c *call) openSource() (*object, error) {
 		return nil, err
 	}
 	source, err := bucket.open(key, version)
+	if behind, isMarker := err.(*hidden); isMarker {
+		if version != "" {
+			return nil, badRequest("InvalidRequest", "The source of a copy request may not specifically refer to a delete marker by version id.")
+		}
+		return nil, c.hide(bucket, behind)
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -59,6 +69,14 @@ func (c *call) openSource() (*object, error) {
 		return nil, err
 	}
 	return source, nil
+}
+
+// showSource names the version that a copy has read, unless that is a null version which the request
+// did not ask for.
+func (c *call) showSource(source *object) {
+	if _, _, version, _ := c.readSource(); version != "" || source.Version != nullVersion {
+		c.set("x-amz-copy-source-version-id", source.Version)
+	}
 }
 
 func copyObject(c *call) error {
@@ -74,6 +92,16 @@ func copyObject(c *call) error {
 	if !slices.Contains([]string{"", "COPY", "REPLACE"}, directive) {
 		return invalidArgument("Unknown metadata directive.", metadataDirective, directive)
 	}
+	if tagging := c.header(taggingDirective); !slices.Contains([]string{"", "COPY", "REPLACE"}, tagging) {
+		return invalidArgument("Unknown tagging directive.", taggingDirective, tagging)
+	}
+	copied := &object{Key: c.key}
+	if directive != "REPLACE" {
+		copied.Headers = map[string]string{} // Those of the source follow.
+	}
+	if err := c.describe(copied); err != nil {
+		return err
+	}
 	source, err := c.openSource()
 	if err != nil {
 		return err
@@ -83,7 +111,10 @@ func copyObject(c *call) error {
 		return err
 	}
 
-	copied := &object{Key: c.key, Size: source.Size, ETag: source.ETag, Checksum: source.Checksum, Tags: source.Tags, Content: source.Content}
+	copied.Size, copied.ETag, copied.Checksum, copied.Content = source.Size, source.ETag, source.Checksum, source.Content
+	if c.header(taggingDirective) != "REPLACE" {
+		copied.Tags = source.Tags
+	}
 	if directive != "REPLACE" {
 		copied.Headers, copied.Metadata = maps.Clone(source.Headers), source.Metadata
 		// A redirect is never copied.
@@ -91,9 +122,6 @@ func copyObject(c *call) error {
 		if redirect := c.header(websiteRedirect); redirect != "" {
 			copied.Headers[websiteRedirect] = redirect
 		}
-	}
-	if err := c.describe(copied); err != nil {
-		return err
 	}
 	if from, key, version, _ := c.readSource(); from == c.bucket && key == c.key && version == "" &&
 		directive != "REPLACE" && c.header("x-amz-storage-class") == "" && c.header(websiteRedirect) == "" {
@@ -108,6 +136,8 @@ func copyObject(c *call) error {
 		copied.Content.release()
 		return err
 	}
+	c.showSource(source)
+	c.showVersion(bucket, copied.Version)
 	return c.write(struct {
 		XMLName      xml.Name `xml:"http://s3.amazonaws.com/doc/2006-03-01/ CopyObjectResult"`
 		LastModified string

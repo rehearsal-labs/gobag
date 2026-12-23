@@ -9,7 +9,7 @@ import (
 	"time"
 )
 
-// nullVersion is the version of every object in a bucket without versioning.
+// nullVersion is the version of every object that was written while its bucket kept no versions.
 const nullVersion = "null"
 
 // object is one version of a key. A published one is never changed: whoever wants to change it
@@ -17,7 +17,8 @@ const nullVersion = "null"
 type object struct {
 	Key          string
 	Version      string
-	DeleteMarker bool
+	Order        int64     // of all writes to the bucket
+	DeleteMarker bool      // It stands for the deletion of the key, and has no content.
 	Modified     time.Time // in whole seconds, as the headers show it
 	Size         int64
 	ETag         string // without the quotes
@@ -61,13 +62,16 @@ type bucket struct {
 	constraint string // the location the creator asked for, which may be another name of the region
 	created    time.Time
 
-	mutex    sync.RWMutex
-	acl      []grant
-	cors     []corsRule
-	deleted  bool                 // A request that found the bucket earlier may still hold it.
-	keys     []string             // sorted by their bytes
-	versions map[string][]*object // the newest first, and never empty
-	uploads  map[string][]*upload // of each key, in the order in which they started
+	mutex      sync.RWMutex
+	acl        []grant
+	cors       []corsRule
+	tags       []tag
+	versioning versioning
+	deleted    bool                 // A request that found the bucket earlier may still hold it.
+	order      int64                // of the last write
+	keys       []string             // sorted by their bytes
+	versions   map[string][]*object // the newest first, and never empty
+	uploads    map[string][]*upload // of each key, in the order in which they started
 }
 
 func newStore(folder string) *store {
@@ -80,8 +84,8 @@ func (s *store) bucket(name string) (*bucket, error) {
 	if found := s.buckets[name]; found != nil {
 		return found, nil
 	}
-	if !isBucketName(name) {
-		return nil, invalidBucketName(name)
+	if len(name) < minBucketName {
+		return nil, invalidBucketName(name) // Any other name that breaks the rules is only missing.
 	}
 	return nil, noSuchBucket(name)
 }
@@ -108,7 +112,11 @@ func (s *store) delete(name string) error {
 	found.mutex.Lock()
 	defer found.mutex.Unlock()
 	if len(found.keys) > 0 {
-		return fail(http.StatusConflict, "BucketNotEmpty", "The bucket you tried to delete is not empty", "BucketName", name)
+		message := "The bucket you tried to delete is not empty"
+		if found.versioning.Status != "" {
+			message += ". You must delete all versions in the bucket."
+		}
+		return fail(http.StatusConflict, "BucketNotEmpty", message, "BucketName", name)
 	}
 	found.deleted = true
 	found.endUploads()
@@ -128,7 +136,8 @@ func (s *store) list() []*bucket {
 	return all
 }
 
-// find returns the current version of a key, or the one asked for.
+// find returns the current version of a key, or the one asked for. In place of a delete marker it
+// returns a hidden error.
 func (b *bucket) find(key, version string) (*object, error) {
 	b.mutex.RLock()
 	defer b.mutex.RUnlock()
@@ -147,22 +156,31 @@ func (b *bucket) open(key, version string) (*object, error) {
 }
 
 func (b *bucket) findLocked(key, version string) (*object, error) {
-	versions := b.versions[key]
-	if version == "" && len(versions) > 0 && !versions[0].DeleteMarker {
-		return versions[0], nil
+	versions, at := b.versions[key], 0
+	if version != "" {
+		at = indexVersion(versions, version)
 	}
-	if version == "" {
+	switch {
+	case version == "" && len(versions) == 0:
 		return nil, noSuchKey(key)
-	}
-	at := slices.IndexFunc(versions, func(one *object) bool { return one.Version == version })
-	if at < 0 {
-		if version == nullVersion {
-			return nil, noSuchVersion(key, version)
-		}
-		return nil, invalidArgument("Invalid version id specified", "versionId", version)
+	case at < 0:
+		return nil, noSuchVersion(key, version)
+	case versions[at].DeleteMarker:
+		return nil, &hidden{versions[at]}
 	}
 	return versions[at], nil
 }
+
+func indexVersion(versions []*object, version string) int {
+	return slices.IndexFunc(versions, func(one *object) bool { return one.Version == version })
+}
+
+// hidden is what a request finds where a delete marker is. It tells the client that there is no such
+// key, unless the operation has another answer.
+type hidden struct{ marker *object }
+
+func (h *hidden) Error() string { return "the version is a delete marker" }
+func (h *hidden) Unwrap() error { return noSuchKey(h.marker.Key) }
 
 func noSuchVersion(key, version string) error {
 	return fail(http.StatusNotFound, "NoSuchVersion", "The specified version does not exist.", "Key", key, "VersionId", version)
@@ -179,62 +197,114 @@ func (b *bucket) publish(written *object, allowed condition) error {
 	if b.deleted {
 		return noSuchBucket(b.name)
 	}
-	versions := b.versions[written.Key]
-	if err := allowed(current(versions)); err != nil {
+	if err := allowed(current(b.versions[written.Key])); err != nil {
 		return err
 	}
-	written.Version = nullVersion
-	if written.Modified.IsZero() {
-		written.Modified = time.Now().UTC().Truncate(time.Second)
-	}
-	if versions == nil {
-		at, _ := slices.BinarySearch(b.keys, written.Key)
-		b.keys = slices.Insert(b.keys, at, written.Key)
-	}
-	b.versions[written.Key] = []*object{written}
-	for _, old := range versions {
-		old.Content.release()
-	}
+	b.add(written)
 	return nil
 }
 
+// add puts a version in its place among the others. Unless the bucket keeps versions, it replaces the
+// null version.
+func (b *bucket) add(written *object) {
+	b.date(written)
+	others := b.versions[written.Key]
+	if written.Version == nullVersion {
+		_, others = without(others, nullVersion)
+	}
+	b.set(written.Key, slices.Insert(slices.Clone(others), behind(others, written.Order), written))
+}
+
+// date gives a version its place among all writes to the bucket, and its ID. An object that comes in
+// parts has its place from the start of the upload, and so whatever is written until the upload is
+// complete stays in front of it.
+func (b *bucket) date(written *object) {
+	if written.Order == 0 {
+		now := time.Now()
+		b.order = max(b.order+1, now.UnixNano())
+		written.Order, written.Modified = b.order, now.UTC().Truncate(time.Second)
+	}
+	written.Version = nullVersion
+	if b.versioning.Status == versioningEnabled {
+		written.Version = newVersion(written.Order)
+	}
+}
+
+// behind returns the place of the first version that is older than a place among all writes.
+func behind(versions []*object, order int64) int {
+	at := slices.IndexFunc(versions, func(one *object) bool { return one.Order < order })
+	if at < 0 {
+		return len(versions)
+	}
+	return at
+}
+
+// without takes a version out of the others and lets go of its content.
+func without(versions []*object, version string) (removed *object, others []*object) {
+	at := indexVersion(versions, version)
+	if at < 0 {
+		return nil, versions
+	}
+	versions[at].Content.release()
+	return versions[at], slices.Delete(slices.Clone(versions), at, at+1)
+}
+
+// set replaces the versions of a key. A key without any disappears.
+func (b *bucket) set(key string, versions []*object) {
+	at, known := slices.BinarySearch(b.keys, key)
+	switch {
+	case len(versions) > 0 && !known:
+		b.keys = slices.Insert(b.keys, at, key)
+	case len(versions) == 0 && known:
+		b.keys = slices.Delete(b.keys, at, at+1)
+	}
+	if len(versions) == 0 {
+		delete(b.versions, key)
+		return
+	}
+	b.versions[key] = versions
+}
+
 // change replaces a version by a copy that differs in something other than its content.
-func (b *bucket) change(key, version string, edit func(*object)) error {
+func (b *bucket) change(key, version string, edit func(*object)) (*object, error) {
 	b.mutex.Lock()
 	defer b.mutex.Unlock()
 	found, err := b.findLocked(key, version)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	changed := *found
 	edit(&changed)
 	versions := slices.Clone(b.versions[key])
 	versions[slices.Index(versions, found)] = &changed
 	b.versions[key] = versions
-	return nil
+	return &changed, nil
 }
 
-// remove deletes a key, if the condition holds at that moment. A missing key is no error.
-func (b *bucket) remove(key, version string, allowed condition) error {
+// remove deletes one version for good, if the condition holds at that moment. Without a version it
+// hides the key behind a delete marker, unless the bucket never had versioning. It returns the
+// version that it removed or the marker that it added, and nil where there was nothing to remove.
+func (b *bucket) remove(key, version string, allowed condition) (*object, error) {
 	b.mutex.Lock()
 	defer b.mutex.Unlock()
+	if b.deleted {
+		return nil, noSuchBucket(b.name)
+	}
 	versions := b.versions[key]
-	if version != "" && version != nullVersion {
-		return invalidArgument("Invalid version id specified", "versionId", version)
-	}
-	if len(versions) == 0 {
-		return nil
-	}
 	if err := allowed(current(versions)); err != nil {
-		return err
+		return nil, err
 	}
-	delete(b.versions, key)
-	at, _ := slices.BinarySearch(b.keys, key)
-	b.keys = slices.Delete(b.keys, at, at+1)
-	for _, old := range versions {
-		old.Content.release()
+	if version == "" && b.versioning.Status != "" {
+		marker := &object{Key: key, DeleteMarker: true}
+		b.add(marker)
+		return marker, nil
 	}
-	return nil
+	if version == "" {
+		version = nullVersion
+	}
+	removed, others := without(versions, version)
+	b.set(key, others)
+	return removed, nil
 }
 
 func current(versions []*object) *object {

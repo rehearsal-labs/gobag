@@ -32,6 +32,7 @@ func (c *call) checkRead(found *object, prefix string) error {
 		c.set("ETag", quote(found.ETag))
 		c.set("Last-Modified", httpDate(found.Modified))
 		c.showPartCount(found)
+		showTagCount(c, found)
 		return fail(http.StatusNotModified, "NotModified", "Not Modified")
 	}
 	if noneMatch != "" {
@@ -87,21 +88,21 @@ func (c *call) writeCondition() (condition, error) {
 			return nil
 		}, nil
 	case match != "":
-		return func(current *object) error {
-			if current == nil {
-				return noSuchKey(c.key)
-			}
-			return ifMatch(match, current)
-		}, nil
+		return ifMatch(match, c.key), nil
 	}
 	return always, nil
 }
 
 func always(*object) error { return nil }
 
-func ifMatch(wanted string, current *object) error {
-	if current != nil && !matches(wanted, current.ETag) {
-		return preconditionFailed("If-Match")
+func ifMatch(wanted, key string) condition {
+	return func(current *object) error {
+		if current == nil {
+			return noSuchKey(key)
+		}
+		if !matches(wanted, current.ETag) {
+			return preconditionFailed("If-Match")
+		}
+		return nil
 	}
-	return nil
 }

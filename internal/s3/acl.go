@@ -80,10 +80,11 @@ func (c *call) authorize() error {
 
 // checkGrants lets a request without a signature pass if a grant to everyone covers it.
 func (c *call) checkGrants() error {
-	accessDenied := fail(http.StatusForbidden, "AccessDenied", "Access Denied")
 	needed := everyone[c.operation.name]
-	if needed == "" {
-		return accessDenied
+	version, hasVersion := c.parameter("versionId")
+	// Only the owner can delete a version for good.
+	if needed == "" || needed == "WRITE" && hasVersion {
+		return accessDenied()
 	}
 	bucket, err := c.server.store.bucket(c.bucket)
 	if err != nil {
@@ -92,7 +93,6 @@ func (c *call) checkGrants() error {
 	grants := bucket.grants()
 	if needed == "READ" && c.operation.level == objectLevel {
 		// Only somebody who may list the bucket learns that an object is missing.
-		version, _ := c.parameter("versionId")
 		if found, err := bucket.find(c.key, version); err == nil {
 			grants = found.ACL
 		}
@@ -100,10 +100,12 @@ func (c *call) checkGrants() error {
 	if !slices.ContainsFunc(grants, func(one grant) bool {
 		return one.URI == allUsers && (one.Permission == needed || one.Permission == fullControl)
 	}) {
-		return accessDenied
+		return accessDenied()
 	}
 	return nil
 }
+
+func accessDenied() error { return fail(http.StatusForbidden, "AccessDenied", "Access Denied") }
 
 // headerACL reads the ACL from the headers. It is nil when there are none.
 func (c *call) headerACL() ([]grant, error) {
@@ -286,16 +288,14 @@ func getObjectACL(c *call) error {
 }
 
 func putObjectACL(c *call) error {
-	_, bucket, err := c.find()
-	if err != nil {
+	if _, _, err := c.find(); err != nil {
 		return err
 	}
 	grants, err := c.newACL()
 	if err != nil {
 		return err
 	}
-	version, _ := c.parameter("versionId")
-	if err := bucket.change(c.key, version, func(changed *object) { changed.ACL = grants }); err != nil {
+	if err := c.change(func(changed *object) { changed.ACL = grants }); err != nil {
 		return err
 	}
 	c.begin(http.StatusOK)

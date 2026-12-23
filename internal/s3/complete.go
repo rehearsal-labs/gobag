@@ -58,6 +58,7 @@ func completeMultipartUpload(c *call) error {
 		written.Content.release()
 		return err
 	}
+	c.showNewVersion(written)
 	return c.write(struct {
 		XMLName  xml.Name `xml:"http://s3.amazonaws.com/doc/2006-03-01/ CompleteMultipartUploadResult"`
 		Location string
