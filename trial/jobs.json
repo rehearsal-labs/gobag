@@ -1,3 +1,5 @@
 [
-  {"name": "collation-x64", "runner": "ubuntu-24.04", "minutes": 4, "limit": 6, "run": "bash $TRIAL/collation/collation.sh 2>&1 | tee $OUT/collation.md"}
+  { "name": "x64-suites", "runner": "ubuntu-24.04", "minutes": 32, "limit": 36, "go": true, "run": "bash $TRIAL/suites.sh graphile-worker node-pg-migrate river asynq bullmq" },
+  { "name": "x64-pg-boss", "runner": "ubuntu-24.04", "minutes": 24, "limit": 27, "run": "bash $TRIAL/suites.sh pg-boss" },
+  { "name": "x64-repeat-bullmq", "runner": "ubuntu-24.04", "minutes": 22, "limit": 25, "run": "bash $TRIAL/fetch.sh taskforcesh/bullmq 092c3422fcd818fb48c0ddc348170687edd09b78 bullmq; cd bullmq; bash $TRIAL/bullmq.install.sh; gobag run -- bash $TRIAL/repeat/bullmq.sh 120 0" }
 ]

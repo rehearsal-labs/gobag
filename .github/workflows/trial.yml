@@ -12,7 +12,7 @@ permissions:
 
 env:
   # The CI run on main whose packed archives are installed here.
-  GOBAG_CI_RUN: '50916189454'
+  GOBAG_CI_RUN: '51200421330'
 
 jobs:
   plan:
