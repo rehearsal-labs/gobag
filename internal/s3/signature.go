@@ -223,13 +223,19 @@ func (c *call) verify(payload string) error {
 }
 
 func (c *call) canonicalRequest(path, payload string) string {
-	var query []string
+	// AWS sorts by name and then by value. Sorting the joined pairs would put a name behind a longer
+	// one that starts with it and goes on with "-", which is smaller than "=".
+	var parameters []parameter
 	for _, one := range c.query {
 		if one.name != "X-Amz-Signature" {
-			query = append(query, encode(one.name)+"="+encode(one.value))
+			parameters = append(parameters, parameter{encode(one.name), encode(one.value)})
 		}
 	}
-	slices.Sort(query)
+	slices.SortFunc(parameters, func(a, b parameter) int { return cmp.Or(cmp.Compare(a.name, b.name), cmp.Compare(a.value, b.value)) })
+	query := make([]string, len(parameters))
+	for i, one := range parameters {
+		query[i] = one.name + "=" + one.value
+	}
 	var headers strings.Builder
 	for _, name := range c.signature.headers {
 		values := c.headers.Values(name)

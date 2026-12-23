@@ -180,7 +180,7 @@ func TestPresignedAddresses(t *testing.T) {
 	send := func(method, target, body string) *answer { return c.send(c.request(method, target, body)) }
 	now := time.Now()
 	// The SDK for JavaScript moves headers into the query, with a checksum that is not of this body.
-	send("PUT", presign(c, "PUT", "/bucket/key", now, "60", "x-amz-meta-color", "blue", "x-amz-acl", "public-read",
+	send("PUT", presign(c, "PUT", "/bucket/key", now, "60", "x-amz-meta-color", "blue", "x-amz-meta-color-of", "sky", "x-amz-acl", "public-read",
 		"x-amz-checksum-crc32", "AAAAAA==", "x-amz-sdk-checksum-algorithm", "CRC32", "x-id", "PutObject"), "body").expect(200, "")
 	c.do("GET", "/bucket/key?acl", "").expect(200, "")
 	send("GET", presign(c, "GET", "/bucket/key", now, "60", "response-content-type", "text/plain", "response-expires", "soon"), "").
