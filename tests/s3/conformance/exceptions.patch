@@ -1,16 +1,11 @@
-The two places where Gobag's own server departs from AWS on purpose. Applied after corrections.patch, and only with --rules gobag.
-
-1. Any access key is accepted. The signature is verified only for the key pair that Gobag hands out, and the expiry of a
-   presigned address is checked for every key. The three tests below use an unknown key, so they expect success here.
-   test_list_buckets_bad_auth stays as it is: it uses the known key with a wrong secret, which is refused.
-2. ACL headers on a write are accepted, stored and returned, while a new AWS bucket refuses them. The suite already
-   expects them to be accepted, so no test changes, and no record of the replay holds the refusal.
+Two exceptions of Gobag's own server change what three tests expect: any access key is accepted. The rules and the reasons
+are in exceptions.txt. Applied after corrections.patch, and only with --rules gobag.
 
 diff --git a/s3tests/functional/test_s3.py b/s3tests/functional/test_s3.py
-index d733b5a..c48c55f 100644
+index b73389f..fe67b77 100644
 --- a/s3tests/functional/test_s3.py
 +++ b/s3tests/functional/test_s3.py
-@@ -2065,7 +2065,8 @@ def test_post_object_authenticated_request_bad_access_key():
+@@ -2064,7 +2064,8 @@ def test_post_object_authenticated_request_bad_access_key():
      ("Content-Type" , "text/plain"),('file', ('bar'))])
  
      r = requests.post(url, files=payload, verify=get_config_ssl_verify())
@@ -20,7 +15,7 @@ index d733b5a..c48c55f 100644
  
  def test_post_object_set_success_code():
      bucket_name = get_new_bucket_name()
-@@ -2383,7 +2384,8 @@ def test_post_object_invalid_access_key():
+@@ -2382,7 +2383,8 @@ def test_post_object_invalid_access_key():
      ("Content-Type" , "text/plain"),('file', ('bar'))])
  
      r = requests.post(url, files=payload, verify=get_config_ssl_verify())
@@ -30,7 +25,7 @@ index d733b5a..c48c55f 100644
  
  def test_post_object_invalid_date_format():
      bucket_name = get_new_bucket()
-@@ -5389,9 +5391,8 @@ def test_list_buckets_anonymous():
+@@ -5388,9 +5390,8 @@ def test_list_buckets_anonymous():
  
  def test_list_buckets_invalid_auth():
      bad_auth_client = get_bad_auth_client()

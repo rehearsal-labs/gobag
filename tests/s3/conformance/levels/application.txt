@@ -28,8 +28,8 @@ test_multipart_copy_small
 test_multipart_copy_special_names
 test_multipart_copy_versioned
 test_multipart_copy_without_range
-test_multipart_reupload_checksum_and_etag
-test_multipart_upload
+test_multipart_reupload_checksum_and_etag | as shipped | AWS documents NoSuchUpload for an upload that is completed, and its emulator answers that. The suite expects success, and no answer of AWS is recorded | https://docs.aws.amazon.com/AmazonS3/latest/API/API_CompleteMultipartUpload.html, questions.py test_complete_twice
+test_multipart_upload | as shipped | AWS documents NoSuchUpload for an upload that is completed, and its emulator answers that. The suite expects success, and no answer of AWS is recorded | https://docs.aws.amazon.com/AmazonS3/latest/API/API_CompleteMultipartUpload.html, questions.py test_complete_twice
 test_multipart_upload_complete_without_create
 test_multipart_upload_contents
 test_multipart_upload_incorrect_etag
@@ -38,12 +38,7 @@ test_multipart_upload_multiple_sizes
 test_multipart_upload_overwrite_existing_object
 test_multipart_upload_resend_part
 test_multipart_upload_size_too_small
-test_multipart_upload_small
-test_multipart_use_cksum_helper_crc32
-test_multipart_use_cksum_helper_crc32c
-test_multipart_use_cksum_helper_crc64nvme
-test_multipart_use_cksum_helper_sha1
-test_multipart_use_cksum_helper_sha256
+test_multipart_upload_small | as shipped | AWS documents NoSuchUpload for an upload that is completed, and its emulator answers that. The suite expects success, and no answer of AWS is recorded | https://docs.aws.amazon.com/AmazonS3/latest/API/API_CompleteMultipartUpload.html, questions.py test_complete_twice
 test_object_anon_put
 test_object_content_encoding_aws_chunked
 test_object_copy_versioned_bucket
@@ -57,7 +52,7 @@ test_object_raw_authenticated_bucket_gone
 test_object_raw_authenticated_object_acl
 test_object_raw_authenticated_object_gone
 test_object_raw_get_x_amz_expires_not_expired
-test_object_raw_get_x_amz_expires_out_range_zero | as shipped | AWS documents a minimum of 1 without saying what 0 answers. Its own emulator treats 0 as an address that has expired (403), as the suite does | https://docs.aws.amazon.com/AmazonS3/latest/developerguide/sigv4-query-string-auth.html, https://github.com/aws/aws-emulator/blob/0749643a68213452e09456587d4a6a9fd9b6812c/services/service-com-amazonaws-s3-amazons3/src/service/sigv4.rs#L1292
+test_object_raw_get_x_amz_expires_out_range_zero | as shipped | AWS documents a minimum of 1 without saying what 0 answers. Its own emulator treats 0 as an address that has expired (403), as the suite does | questions.py test_presigned_for_zero_seconds, https://docs.aws.amazon.com/AmazonS3/latest/developerguide/sigv4-query-string-auth.html, https://github.com/aws/aws-emulator/blob/0749643a68213452e09456587d4a6a9fd9b6812c/services/service-com-amazonaws-s3-amazons3/src/service/sigv4.rs#L1292
 test_object_raw_response_headers
 test_post_object_authenticated_no_content_type
 test_post_object_authenticated_request
@@ -128,7 +123,7 @@ test_cors_origin_response | corrected | Set-up only: reads are signed. The suite
 test_cors_origin_wildcard | corrected | Set-up only: reads are signed. The suite reads a public bucket without a signature, which a new AWS bucket refuses | record TestS3PublicAccessBlock::test_crud_public_access_block get-default-public-access-block, TestS3Cors::test_cors_match_origins get-right-origin
 test_cors_presigned_get_object_v2 | corrected | Set-up only: the bucket, object and CORS rules are made with version 4, so the test needs version 2 only for the address | record TestS3Cors::test_cors_match_origins opt-no-origin (400 without Origin), opt-right-origin
 test_cors_presigned_put_object_v2 | corrected | Set-up only: the bucket, object and CORS rules are made with version 4, so the test needs version 2 only for the address | record TestS3Cors::test_cors_match_origins opt-no-origin (400 without Origin), opt-right-origin
-test_get_multipart_checksum_object_attributes | corrected | Set-up only: completing a SHA256 upload needs the checksum of each part | record TestS3MultipartUploadChecksum::test_complete_multipart_parts_checksum_composite[SHA256] complete-multipart-no-checksum
+test_get_multipart_checksum_object_attributes | corrected | GetObjectAttributes returns the checksum without the number of parts. Set-up: completing a SHA256 upload needs the checksum of each part | record TestS3MultipartUploadChecksum::test_complete_multipart_parts_checksum_composite[SHA256] get-object-attrs, complete-multipart-no-checksum
 test_get_multipart_object_attributes | corrected | Without an object checksum, ObjectParts holds only TotalPartsCount | record TestS3::test_get_object_attributes object-attrs-multiparts-2-parts
 test_get_paginated_multipart_object_attributes | corrected | Parts are listed only for an upload with checksums, so the upload now has them | record TestS3ListParts::test_list_parts_via_object_attrs_pagination get-object-attrs-1, get-object-attrs-next
 test_get_single_multipart_object_attributes | corrected | Without an object checksum, ObjectParts holds only TotalPartsCount | record TestS3::test_get_object_attributes object-attrs-multiparts-1-part
@@ -141,6 +136,11 @@ test_multipart_put_object_if_match | corrected | If-None-Match with an ETag answ
 test_multipart_resend_first_finishes_last | corrected | Listing one part number twice answers InvalidPartOrder, so the upload is completed with the part that finished last | https://docs.aws.amazon.com/AmazonS3/latest/API/API_CompleteMultipartUpload.html, https://github.com/aws/aws-emulator-evaluation-suite/blob/f50b34c641b6bf6672ece25e44e6ac269475d276/wire/s3/complete-multipart-size-order-and-part-list-check-order.json
 test_multipart_single_get_part | corrected | A part number that does not exist answers 416 InvalidPartNumber | record TestS3::test_get_object_part part-doesnt-exist
 test_multipart_upload_empty | corrected | Completing without parts answers InvalidRequest | record TestS3::test_multipart_complete_multipart_too_small complete-exc-no-parts
+test_multipart_use_cksum_helper_crc32 | corrected | A part of an object with a checksum of the whole object is returned without a checksum | record TestS3MultipartUploadChecksum::test_complete_multipart_parts_checksum_full_object[CRC32] get-object-part-checksum
+test_multipart_use_cksum_helper_crc32c | corrected | A part of an object with a checksum of the whole object is returned without a checksum | record TestS3MultipartUploadChecksum::test_complete_multipart_parts_checksum_full_object[CRC32C] get-object-part-checksum
+test_multipart_use_cksum_helper_crc64nvme | corrected | A part of an object with a checksum of the whole object is returned without a checksum | record TestS3MultipartUploadChecksum::test_complete_multipart_parts_checksum_full_object[CRC64NVME] get-object-part-checksum
+test_multipart_use_cksum_helper_sha1 | corrected | GetObjectAttributes returns the checksum without the number of parts | record TestS3MultipartUploadChecksum::test_complete_multipart_parts_checksum_composite[SHA1] get-object-attrs
+test_multipart_use_cksum_helper_sha256 | corrected | GetObjectAttributes returns the checksum without the number of parts | record TestS3MultipartUploadChecksum::test_complete_multipart_parts_checksum_composite[SHA256] get-object-attrs
 test_non_multipart_get_part | corrected | A part number that does not exist answers 416 InvalidPartNumber | record TestS3::test_get_object_part part-no-multipart
 test_object_checksum_crc64nvme | corrected | A value that is not a checksum answers InvalidRequest | record TestS3PutObjectChecksum::test_put_object_checksum[CRC64NVME] put-wrong-checksum-no-b64
 test_object_checksum_sha256 | corrected | A value that is not a checksum answers InvalidRequest | record TestS3PutObjectChecksum::test_put_object_checksum[SHA256] put-wrong-checksum-no-b64

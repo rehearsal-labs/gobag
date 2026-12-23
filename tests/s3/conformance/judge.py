@@ -5,6 +5,7 @@ import argparse
 import ast
 import json
 import os
+import shutil
 import subprocess
 import sys
 import time
@@ -21,12 +22,16 @@ LEVELS = {
     'access': 'Access',
     'other': 'Other',
 }
-# "text": the status and the code of an error are AWS's, but its message or a detail is not. Shown, and not a failure.
-FINE = 'passed', 'text'
+# "text": the status and the code of an error are AWS's, but its message or a detail is not. "exception": listed in
+# exceptions.txt. Both are shown and are no failures.
+FINE = 'passed', 'text', 'exception'
+AWS = 'https://s3.us-east-1.amazonaws.com'
 TARGETS = ['objects', 'application', 'protection-step2']
 CEPH = 'https://github.com/ceph/s3-tests', '5b3987116eca0b4b8fa57d6b10f3db57bab196b6'
 CEPH_TESTS = 's3tests/functional/test_s3.py', 's3tests/functional/test_headers.py'
 LOCALSTACK = 'https://github.com/localstack/localstack', '8b9a79f05846835cf4dff63ab7eefdde9df83783'
+LISTS = 'objects', 'application', 'protection', 'access'
+RECORDS = ['localstack_snapshot.pytest.snapshot', 'judge_records']
 LOCALSTACK_TESTS = [f'tests/aws/services/s3/test_s3{part}.py' for part in ('', '_api', '_cors', '_list_operations', '_preconditions')]
 LOCALSTACK_FILES = [
     '/LICENSE.txt',
@@ -77,22 +82,25 @@ def fetch(folder, repository, files=None):
     run(*git, 'clean', '-fdxq')
 
 
-def functions(source):
+def functions(suite):
+    source = suite.read_text()
     return {node.name: ast.get_source_segment(source, node) for node in ast.parse(source).body if isinstance(node, ast.FunctionDef)}
 
 
-def correct(folder, rules):
-    """Applies the corrections and checks that they change the tests marked "corrected", and no others."""
+def patch(folder, name, expected):
+    """Applies a patch and checks that it changes the expected tests, and no others."""
     suite = folder / CEPH_TESTS[0]
-    before = functions(suite.read_text())
-    run('git', '-C', folder, 'apply', HERE / 'corrections.patch')
-    after = functions(suite.read_text())
-    changed = {name for name in after if name.startswith('test_') and after[name] != before.get(name)}
-    marked = {row[0] for level in ('objects', 'application', 'protection', 'access') for row in rows(HERE / f'levels/{level}.txt') if row[1:2] == ['corrected']}
-    if changed != marked:
-        stop(f'corrections.patch and the level lists differ on {sorted(changed ^ marked)}')
-    if rules == 'gobag':
-        run('git', '-C', folder, 'apply', HERE / 'exceptions.patch')
+    before = functions(suite)
+    run('git', '-C', folder, 'apply', HERE / name)
+    after = functions(suite)
+    changed = {test for test in after if test.startswith('test_') and after[test] != before.get(test)}
+    if changed != expected:
+        stop(f'{name} and the lists differ on {sorted(changed ^ expected)}')
+
+
+def exceptions(options):
+    """The tests that Gobag's own rules decide, each with how it is judged and the reason."""
+    return {row[0]: row[1:] for row in rows(HERE / 'exceptions.txt')} if options.rules == 'gobag' else {}
 
 
 def python(work):
@@ -106,20 +114,21 @@ def python(work):
     return venv / 'bin/python'
 
 
-def run_tests(work, plugins, folder, files, names, environment, at_once):
+def run_tests(options, suite, plugins, folder, files, names, at_once):
     """Runs the named tests of one suite and returns the result of each."""
-    listed, written, log = work / 'tests.txt', work / 'results.json', work / f'{plugins[-1]}.log'
+    work = options.work
+    listed, written, log = work / 'tests.txt', work / 'results.json', work / f'{suite}.log'
     listed.write_text('\n'.join(names))
     written.unlink(missing_ok=True)
     environment = {
         **{name: os.environ[name] for name in ('PATH', 'HOME', 'TMPDIR', 'LANG') if name in os.environ},
-        # Nothing of the person's own AWS set-up may reach a test.
-        'AWS_CONFIG_FILE': os.devnull, 'AWS_SHARED_CREDENTIALS_FILE': os.devnull, 'AWS_EC2_METADATA_DISABLED': 'true',
-        'AWS_DEFAULT_REGION': 'us-east-1',
         'PYTHONPATH': str(HERE / 'plugins'), 'PYTHONDONTWRITEBYTECODE': '1',
         'S3TEST_CONF': 's3tests.conf.SAMPLE', 'JUDGE_TESTS': str(listed), 'JUDGE_RESULTS': str(written),
-        **environment,
+        'JUDGE_RESPONSES': str(work / 'responses' / suite),
+        **options.environment,
     }
+    if options.save_responses:
+        plugins = ['judge_recorder', *plugins]
     command = [
         python(work), '-m', 'pytest', *(f'-p{plugin}' for plugin in ('judge_results', *plugins, 'no:cacheprovider')),
         '--rootdir=.', '--noconftest', '-q', '--tb=short', '--timeout=120', '-W', 'ignore::pytest.PytestUnknownMarkWarning',
@@ -142,30 +151,35 @@ def answers(endpoint):
     return True
 
 
-def judge_ceph(options, environment):
+def judge_ceph(options):
     folder = options.work / 's3-tests'
     fetch(folder, CEPH)
-    correct(folder, options.rules)
+    patch(folder, 'corrections.patch', {row[0] for level in LISTS for row in rows(HERE / f'levels/{level}.txt') if row[1:2] == ['corrected']})
+    if options.rules == 'gobag':
+        patch(folder, 'exceptions.patch', {test for test, (how, _) in exceptions(options).items() if how.startswith('exceptions.patch')})
     names = list(dict.fromkeys(name for level in options.levels for name in counted(level)))
     # This test compares the whole list of buckets, so no other test may run beside it.
     alone = [name for name in names if name == 'test_list_buckets_paginated']
     results = {}
     for group, at_once in (alone, 1), ([name for name in names if name not in alone], options.at_once):
         if group:
-            results |= run_tests(options.work, ['judge_ceph'], folder, CEPH_TESTS, group, environment, at_once)
+            results |= run_tests(options, 'ceph', [*(['judge_aws'] if options.aws else []), 'judge_ceph'], folder, CEPH_TESTS, group, at_once)
     missing = {'outcome': 'missing', 'seconds': 0, 'reason': 'The suite has no such test'}
     return [{'suite': 'ceph', 'level': level, 'test': name, **results.get(name, missing)} for level in options.levels for name in counted(level)]
 
 
-def judge_records(options, environment):
+def judge_records(options):
     folder = options.work / 'localstack'
     fetch(folder, LOCALSTACK, LOCALSTACK_FILES)
     levels = {row[0]: row[1] for row in rows(HERE / 'records.txt') if row[1] in options.levels}
     if not levels:
         return []
-    results = run_tests(options.work, ['localstack_snapshot.pytest.snapshot', 'judge_records'], folder, LOCALSTACK_TESTS, levels, environment, options.at_once)
+    results = run_tests(options, 'records', RECORDS, folder, LOCALSTACK_TESTS, levels, options.at_once)
     ran = {name.split('[')[0] for name in results}
     results |= {name: {'outcome': 'missing', 'seconds': 0, 'reason': 'LocalStack has no such test'} for name in levels.keys() - ran}
+    for name in exceptions(options).keys() & results.keys():
+        if results[name]['outcome'] == 'failed':
+            results[name]['outcome'] = 'exception'
     return [{'suite': 'records', 'level': levels[name.split('[')[0]], 'test': name, **result} for name, result in results.items()]
 
 
@@ -179,6 +193,7 @@ def report(options, results, seconds):
         for suite in options.suites:
             outcomes = [result['outcome'] for result in results if result['suite'] == suite and LEVELS.get(result['level'], 'Other') == group]
             text = f", {outcomes.count('text')} differ in error text" if 'text' in outcomes else ''
+            text += f", {outcomes.count('exception')} by exception" if 'exception' in outcomes else ''
             cells.append(f"{outcomes.count('passed')} of {len(outcomes)}{text}" if outcomes else '')
         lines.append(f"| {group} | {' | '.join(cells)} |")
     lines.append(f'\n{seconds:.0f} seconds, rules: {options.rules}.')
@@ -189,6 +204,10 @@ def report(options, results, seconds):
             for result in failed:
                 reason = result.get('reason', '').splitlines() or ['']
                 lines.append(f"- `{result['test']}` ({suites[result['suite']]}, {result['outcome']}): {reason[0][:200]}")
+    decided = [(result, reasons[result['test']]) for reasons in [exceptions(options)] for result in results if result['test'] in reasons]
+    if decided:
+        lines.append("\nDecided by Gobag's own rules and not by AWS's (exceptions.txt):\n")
+        lines += [f"- `{result['test']}` ({result['outcome']}): {reason}" for result, (_, reason) in decided]
     return '\n'.join(lines) + '\n'
 
 
@@ -209,15 +228,18 @@ def compare(results, options):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     names = lambda text: [name.strip() for name in text.split(',') if name.strip()]
-    parser.add_argument('--endpoint', required=True, help='address of the server, such as http://127.0.0.1:9000')
+    parser.add_argument('--endpoint', help='address of the server, such as http://127.0.0.1:9000')
     parser.add_argument('--access-key', default=os.environ.get('JUDGE_ACCESS_KEY', 'gobag'))
     parser.add_argument('--secret-key', default=os.environ.get('JUDGE_SECRET_KEY', 'gobag'))
     parser.add_argument('--levels', type=names, default=['objects', 'application'], help=f"any of {', '.join(LEVELS)}")
     parser.add_argument('--required', type=names, help='levels that must pass in full. Default: those of --levels that have a target')
     parser.add_argument('--suites', type=names, default=['ceph', 'records'], help='ceph, records or both')
-    parser.add_argument('--rules', choices=['gobag', 'aws'], default='gobag', help='"aws" leaves out the two exceptions of Gobag')
+    parser.add_argument('--required-suites', type=names, default=['ceph'], help='suites that decide about the required levels')
+    parser.add_argument('--rules', choices=['gobag', 'aws'], default='gobag', help='"aws" leaves out the exceptions in exceptions.txt')
     parser.add_argument('--known', type=Path, help='list of known failures: the run passes when exactly these fail')
     parser.add_argument('--must-fail', type=Path, help='list of tests that this server must fail')
+    parser.add_argument('--save-responses', action='store_true', help='save every answer in WORK/responses, and ask questions.py')
+    parser.add_argument('--aws', action='store_true', help='judge AWS itself, see README.md. Implies --rules aws and --save-responses')
     parser.add_argument('--at-once', type=int, default=4, help='tests at the same time')
     parser.add_argument('--work', type=Path, default=HERE.parents[2] / 'build/s3-judge', help='folder for the suites and the results')
     options = parser.parse_args()
@@ -226,20 +248,34 @@ def main():
     for level in options.levels + options.required:
         if level not in LEVELS:
             parser.error(f'unknown level {level}')
+    if options.aws:
+        options.endpoint, options.rules, options.save_responses = options.endpoint or AWS, 'aws', True
+    if not options.endpoint:
+        parser.error('--endpoint is missing')
     if not answers(options.endpoint):
         stop(f'nothing answers at {options.endpoint}')
 
     options.work.mkdir(parents=True, exist_ok=True)
     for log in options.work.glob('*.log'):
         log.unlink()
-    environment = {name: value for name, value in os.environ.items() if name.startswith('JUDGE_')}
-    environment |= {'JUDGE_ENDPOINT': options.endpoint, 'JUDGE_ACCESS_KEY': options.access_key, 'JUDGE_SECRET_KEY': options.secret_key}
+    shutil.rmtree(options.work / 'responses', ignore_errors=True)
+    options.environment = {name: value for name, value in os.environ.items() if name.startswith('JUDGE_')}
+    options.environment |= {
+        'JUDGE_ENDPOINT': options.endpoint, 'JUDGE_ACCESS_KEY': options.access_key, 'JUDGE_SECRET_KEY': options.secret_key,
+        # Nothing of the person's own AWS set-up may reach a test.
+        'AWS_CONFIG_FILE': os.devnull, 'AWS_SHARED_CREDENTIALS_FILE': os.devnull, 'AWS_EC2_METADATA_DISABLED': 'true',
+        'AWS_DEFAULT_REGION': 'us-east-1',
+    }
+    if options.aws and subprocess.run([python(options.work), HERE / 'plugins/judge_aws.py'], env=options.environment).returncode:
+        stop('the accounts are not ready')
     started = time.monotonic()
     results = []
     if 'ceph' in options.suites:
-        results += judge_ceph(options, environment)
+        results += judge_ceph(options)
     if 'records' in options.suites:
-        results += judge_records(options, environment)
+        results += judge_records(options)
+    if options.save_responses:
+        run_tests(options, 'questions', RECORDS, HERE, ['questions.py'], functions(HERE / 'questions.py'), 1)
     (options.work / 'judge.json').write_text(json.dumps(results, indent=1))
     text = report(options, results, time.monotonic() - started)
     print(text)
@@ -251,7 +287,8 @@ def main():
         problems = compare(results, options)
         print('\n'.join(problems) or 'The judge finds what is known of this server.')
         sys.exit(1 if problems else 0)
-    sys.exit(1 if any(result['outcome'] not in FINE and result['level'] in options.required for result in results) else 0)
+    failed = [result for result in results if result['outcome'] not in FINE and result['suite'] in options.required_suites and result['level'] in options.required]
+    sys.exit(1 if failed else 0)
 
 
 if __name__ == '__main__':

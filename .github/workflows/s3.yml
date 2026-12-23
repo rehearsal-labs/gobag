@@ -12,8 +12,9 @@ concurrency:
   cancel-in-progress: true
 
 env:
-  # The branch with our server, and the levels that it must pass in full. The other levels are shown.
+  # A push to feat/s3-** judges the pushed commit. Every other run judges this branch.
   GOBAG_REF: feat/s3-server
+  # The levels that our server must pass in full. The other levels are shown.
   REQUIRED: objects,application
   LEVELS: objects,application,protection-step2,protection,access,other
 
@@ -33,12 +34,18 @@ jobs:
       - name: Start our server
         id: server
         run: |
-          if ! git fetch -q --depth 1 origin "$GOBAG_REF" || ! git cat-file -e FETCH_HEAD:internal/s3/cmd/serve; then
-            echo "Nothing to judge: $GOBAG_REF has no internal/s3/cmd/serve yet." | tee -a "$GITHUB_STEP_SUMMARY"
+          if [[ "$GITHUB_EVENT_NAME" == push && "$GITHUB_REF_NAME" == feat/s3-* ]]; then
+            branch=$GITHUB_REF_NAME commit=$(git rev-parse HEAD)
+          else
+            git fetch -q --depth 1 origin "$GOBAG_REF"
+            branch=$GOBAG_REF commit=$(git rev-parse FETCH_HEAD)
+          fi
+          echo "Gobag under test: $branch at $commit" | tee -a "$GITHUB_STEP_SUMMARY"
+          if ! git cat-file -e "$commit:internal/s3/cmd/serve"; then
+            echo "Nothing to judge: it has no internal/s3/cmd/serve." | tee -a "$GITHUB_STEP_SUMMARY"
             exit
           fi
-          git worktree add -q "$RUNNER_TEMP/gobag" FETCH_HEAD
-          echo "Gobag under test: $GOBAG_REF at $(git rev-parse FETCH_HEAD)" >> "$GITHUB_STEP_SUMMARY"
+          git worktree add -q --detach "$RUNNER_TEMP/gobag" "$commit"
           mkdir -p "$RUNNER_TEMP/server/data"
           cd "$RUNNER_TEMP/gobag"
           nohup go run ./internal/s3/cmd/serve -address 127.0.0.1:9000 -folder "$RUNNER_TEMP/server/data" > "$RUNNER_TEMP/server/server.log" 2>&1 &
@@ -58,6 +65,7 @@ jobs:
           path: |
             build/s3-judge/judge.json
             build/s3-judge/*.log
+            build/s3-judge/responses/questions/*.jsonl
             ${{ runner.temp }}/server/server.log
           retention-days: 5
 
@@ -70,11 +78,12 @@ jobs:
       matrix:
         include:
           - server: rustfs
-            check: --known tests/s3/conformance/servers/rustfs.txt
+            options: --rules aws --known tests/s3/conformance/servers/rustfs.txt
           - server: seaweedfs
-            check: --must-fail tests/s3/conformance/servers/seaweedfs.txt
+            options: --rules aws --must-fail tests/s3/conformance/servers/seaweedfs.txt
+          # A trial of the run against AWS, with AWS's own emulator in its place. Nothing is required of it.
           - server: aws-emulator
-            check: ''
+            options: --aws --required ''
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
@@ -82,13 +91,13 @@ jobs:
         with:
           persist-credentials: false
       - run: tests/s3/conformance/servers/start.sh ${{ matrix.server }} "$RUNNER_TEMP/server"
-      - name: Judge it by the rules of AWS
+      - name: Judge it
         env:
           JUDGE_ACCESS_KEY: judgeaccess
           JUDGE_SECRET_KEY: judgesecretkey
         run: |
           if [ -f "$RUNNER_TEMP/server/keys" ]; then set -a; . "$RUNNER_TEMP/server/keys"; set +a; fi
-          tests/s3/conformance/judge.py --endpoint http://127.0.0.1:9000 --levels "$LEVELS" --rules aws ${{ matrix.check }}
+          tests/s3/conformance/judge.py --endpoint http://127.0.0.1:9000 --levels "$LEVELS" ${{ matrix.options }}
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
@@ -96,5 +105,6 @@ jobs:
           path: |
             build/s3-judge/judge.json
             build/s3-judge/*.log
+            build/s3-judge/responses/questions/*.jsonl
             ${{ runner.temp }}/server/server.log
           retention-days: 5

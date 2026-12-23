@@ -26,6 +26,7 @@ from botocore.awsrequest import AWSRequest
 from botocore.config import Config
 from botocore.credentials import Credentials
 from botocore.exceptions import ClientError
+from buckets import allow_customer_keys, empty, remove
 from localstack_snapshot.snapshots import SnapshotSession
 from localstack_snapshot.snapshots.transformer import RegexTransformer
 
@@ -33,6 +34,9 @@ endpoint = urlsplit(os.environ['JUDGE_ENDPOINT'])
 port = endpoint.port or {'http': 80, 'https': 443}[endpoint.scheme]
 address = f'{endpoint.scheme}://{endpoint.hostname}:{port}'
 keys = os.environ['JUDGE_ACCESS_KEY'], os.environ['JUDGE_SECRET_KEY']
+second_keys = os.environ.get('JUDGE_SECOND_ACCESS_KEY', keys[0]), os.environ.get('JUDGE_SECOND_SECRET_KEY', keys[1])
+# The tests know the addresses of AWS themselves.
+AWS = endpoint.hostname.endswith('.amazonaws.com')
 
 CORE = Path('localstack-core').resolve()
 REAL = {
@@ -52,7 +56,7 @@ def service_url(host=None):
 
 def client(service, region_name=None, config=None, aws_access_key_id=keys[0], aws_secret_access_key=keys[1], endpoint_url=None):
     return boto3.client(
-        service, endpoint_url=endpoint_url or address, region_name=region_name or 'us-east-1', config=config,
+        service, endpoint_url=endpoint_url or (None if AWS else address), region_name=region_name or 'us-east-1', config=config,
         aws_access_key_id=aws_access_key_id, aws_secret_access_key=aws_secret_access_key,
     )
 
@@ -70,9 +74,9 @@ NAMES = {
     },
     'localstack.constants': {'AWS_REGION_US_EAST_1': 'us-east-1', 'LOCALHOST_HOSTNAME': endpoint.hostname},
     'localstack.services.s3.constants': {'DEFAULT_PRE_SIGNED_ACCESS_KEY_ID': keys[0], 'DEFAULT_PRE_SIGNED_SECRET_ACCESS_KEY': keys[1]},
-    'localstack.testing.aws.util': {'is_aws_cloud': lambda: False, 'in_default_partition': lambda: True},
+    'localstack.testing.aws.util': {'is_aws_cloud': lambda: AWS, 'in_default_partition': lambda: True},
     'localstack.testing.config': {
-        'TEST_AWS_ACCESS_KEY_ID': keys[0], 'SECONDARY_TEST_AWS_ACCESS_KEY_ID': keys[0], 'SECONDARY_TEST_AWS_SECRET_ACCESS_KEY': keys[1],
+        'TEST_AWS_ACCESS_KEY_ID': keys[0], 'SECONDARY_TEST_AWS_ACCESS_KEY_ID': second_keys[0], 'SECONDARY_TEST_AWS_SECRET_ACCESS_KEY': second_keys[1],
     },
     'localstack.testing.pytest': {},
     'localstack.utils.aws.arns': {'get_partition': lambda region: 'aws'},
@@ -123,7 +127,7 @@ look_up = socket.getaddrinfo
 
 def look_up_the_server_only(host, *rest, **options):
     name = host.decode() if isinstance(host, bytes) else host
-    if name != endpoint.hostname:
+    if name != endpoint.hostname and not (AWS and name.endswith('.amazonaws.com')):
         raise OSError(f'The judge only talks to {endpoint.hostname}, not to {name}')
     return look_up(host, *rest, **options)
 
@@ -169,7 +173,7 @@ class SigningClient:
 
 def pytest_collectstart(collector):
     """Fits a test file to a server with one address and without public buckets."""
-    if not isinstance(collector, pytest.Module):
+    if AWS or not isinstance(collector, pytest.Module):
         return
     module = collector.obj
     module._bucket_url_vhost = lambda bucket_name, region='', localstack_host=None: f'{address}/{bucket_name}'
@@ -187,7 +191,7 @@ def pytest_collection_modifyitems(items):
     # those with verify_signature=False test a setting of LocalStack.
     def judged(item):
         values = item.callspec.params if hasattr(item, 'callspec') else {}
-        return not values.get('use_virtual_address') and values.get('verify_signature') is not False
+        return (AWS or not values.get('use_virtual_address')) and values.get('verify_signature') is not False
 
     items[:] = [item for item in items if judged(item)]
     for item in items:
@@ -229,8 +233,8 @@ class Differences:
             for name in sorted(aws.keys() | server.keys() - NEWER):
                 yield from self.between(aws.get(name, 'nothing'), server.get(name, 'nothing'), f'{path}.{name}')
         elif isinstance(aws, list) and isinstance(server, list) and len(aws) == len(server):
-            if path.endswith(('.Deleted', '.Errors')):
-                # DeleteObjects answers in any order.
+            if path.endswith(('.Deleted', '.Errors', '.TagSet')):
+                # AWS returns these in no particular order.
                 aws, server = (sorted(rows, key=json.dumps) for rows in (aws, server))
             for place, pair in enumerate(zip(aws, server)):
                 yield from self.between(*pair, f'{path}[{place}]')
@@ -264,12 +268,19 @@ class ErrorTextDiffers(AssertionError):
 ERROR_TEXT = re.compile(r'\.Error\.(?!Code:)|\.Errors\[\d+\]\.Message:')
 
 
+def internal_error(answer):
+    return isinstance(answer, dict) and answer.get('ResponseMetadata', {}).get('HTTPStatusCode') == 500
+
+
 def compare(session, verify=True, skipped=None):
-    """Compares whole answers. LocalStack skips the fields where it differs from AWS itself; here they count."""
+    """Compares whole answers. LocalStack skips the fields where it differs from AWS itself; here they count.
+
+    An internal error of AWS is no example to follow, so there any error will do."""
     session.skip_verification_paths = []
     server = session._transform(session.observed_state)
     differences = Differences()
-    found = [line for name in session.called_keys for line in differences.between(session.recorded_state[name], server[name], name)]
+    recorded = {name: session.recorded_state[name] for name in session.called_keys}
+    found = [line for name, aws in recorded.items() if not internal_error(aws) for line in differences.between(aws, server[name], name)]
     # What a program acts on comes first.
     found.sort(key=lambda line: bool(ERROR_TEXT.search(line)))
     if found:
@@ -319,7 +330,7 @@ def account_id():
 
 @pytest.fixture
 def secondary_account_id():
-    return '210987654321'
+    return os.environ.get('JUDGE_SECOND_ACCOUNT_ID', '210987654321')
 
 
 @pytest.fixture
@@ -334,16 +345,9 @@ def snapshot(_snapshot_session, account_id, region_name):
     return _snapshot_session
 
 
-def empty(bucket):
-    s3 = client('s3')
-    for page in s3.get_paginator('list_object_versions').paginate(Bucket=bucket):
-        for version in page.get('Versions', []) + page.get('DeleteMarkers', []):
-            s3.delete_object(Bucket=bucket, Key=version['Key'], VersionId=version['VersionId'], BypassGovernanceRetention=True)
-
-
 @pytest.fixture
 def s3_empty_bucket():
-    return empty
+    return functools.partial(empty, client('s3'))
 
 
 @pytest.fixture
@@ -354,13 +358,14 @@ def s3_create_bucket_with_client():
         options.setdefault('Bucket', f'test-bucket-{os.urandom(6).hex()}')
         answer = s3_client.create_bucket(**options)
         made.append(options['Bucket'])
+        if AWS and 'SSEC' in os.environ['PYTEST_CURRENT_TEST']:
+            allow_customer_keys(s3_client, options['Bucket'])
         return answer
 
     yield create
     for bucket in made:
         try:
-            empty(bucket)
-            client('s3').delete_bucket(Bucket=bucket)
+            remove(client('s3'), bucket)
         except Exception as error:
             print('Left behind:', bucket, error)
 

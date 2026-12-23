@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Downloads a server whose departures from AWS are known and starts it on 127.0.0.1:9000, on Linux x64.
-# Its key pair is judgeaccess and judgesecretkey. Usage: start.sh rustfs|seaweedfs FOLDER
+# Its key pair is judgeaccess and judgesecretkey. AWS's emulator makes its own pair, which is written to FOLDER/keys.
+# Usage: start.sh rustfs|seaweedfs|aws-emulator FOLDER
 set -euo pipefail
 name=$1 folder=$2
 export JUDGE_ACCESS_KEY=judgeaccess JUDGE_SECRET_KEY=judgesecretkey
@@ -31,8 +32,8 @@ case $name in
       nohup ./weed mini -dir="$folder/data" -ip=127.0.0.1 -ip.bind=127.0.0.1 -s3.port=9000 > server.log 2>&1 &
     ;;
   aws-emulator)
-    curl -sfL --retry 3 -o archive https://downloads.aws.com/aws-emulator/packages/aws-emulator/LTS/aws-emulator_1.0.1371-1_amd64.deb
-    sha256sum archive
+    download https://downloads.aws.com/aws-emulator/packages/aws-emulator/LTS/aws-emulator_1.0.1371-1_amd64.deb \
+      feb6248bbd30bfbd6a2b889472b68fe2ae73104dd0d8d023d97470346bca98ac
     cp archive emulator.deb
     sudo apt-get install -qq -y socat ./emulator.deb > /dev/null
     HOME=$folder nohup aws-emulator --telemetry off > server.log 2>&1 &
@@ -42,7 +43,9 @@ case $name in
     for _ in $(seq 60); do [ -s $credentials ] && break; sleep 0.5; done
     JUDGE_ACCESS_KEY=$(sed -n 's/^aws_access_key_id *= *//p' $credentials)
     JUDGE_SECRET_KEY=$(sed -n 's/^aws_secret_access_key *= *//p' $credentials)
-    printf 'JUDGE_ACCESS_KEY=%s\nJUDGE_SECRET_KEY=%s\n' "$JUDGE_ACCESS_KEY" "$JUDGE_SECRET_KEY" > keys
+    account=$(AWS_ACCESS_KEY_ID=$JUDGE_ACCESS_KEY AWS_SECRET_ACCESS_KEY=$JUDGE_SECRET_KEY AWS_DEFAULT_REGION=us-east-1 \
+      aws sts get-caller-identity --endpoint-url http://127.0.0.1:9000 --query Account --output text)
+    printf 'JUDGE_ACCESS_KEY=%s\nJUDGE_SECRET_KEY=%s\nJUDGE_ACCOUNT_ID=%s\n' "$JUDGE_ACCESS_KEY" "$JUDGE_SECRET_KEY" "$account" > keys
     ;;
   *)
     echo "unknown server $name" >&2

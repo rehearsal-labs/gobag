@@ -3,7 +3,9 @@
 import os
 from urllib.parse import urlsplit
 
+import boto3
 import s3tests.functional as suite
+from buckets import remove
 
 endpoint = urlsplit(os.environ['JUDGE_ENDPOINT'])
 keys = os.environ['JUDGE_ACCESS_KEY'], os.environ['JUDGE_SECRET_KEY']
@@ -11,6 +13,16 @@ keys = os.environ['JUDGE_ACCESS_KEY'], os.environ['JUDGE_SECRET_KEY']
 second_keys = os.environ.get('JUDGE_SECOND_ACCESS_KEY', keys[0]), os.environ.get('JUDGE_SECOND_SECRET_KEY', keys[1])
 read_sample = suite.configure
 stuck = set()
+
+
+def sort_tags(parsed, **ignored):
+    """AWS returns the tags of an object in no particular order, and the suite compares them in the order of their names."""
+    parsed.get('TagSet', []).sort(key=lambda tag: tag['Key'])
+
+
+# Every client that the suite makes copies the handlers of this session.
+boto3.setup_default_session()
+boto3.DEFAULT_SESSION.events.register('after-call.s3.GetObjectTagging', sort_tags)
 
 
 def configure():
@@ -42,7 +54,7 @@ def clean_up():
         for bucket in buckets:
             if bucket not in stuck:
                 try:
-                    suite.nuke_bucket(client, bucket)
+                    remove(client, bucket)
                 except Exception as error:
                     stuck.add(bucket)
                     print('Left behind:', bucket, error)
