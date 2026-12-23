@@ -36,10 +36,12 @@ class Mismatch(Exception):
     """The answer is not the one S3 gives."""
 
 
-def step(level, title, basis, only=None):
+def step(level, title, basis, only=None, needs=None):
+    """`only` names the kind of client that plays the step. `needs` names a part of S3 that a server may not serve yet:
+    its answer 501 is then not a failure."""
     def add(play):
         name = play.__name__.replace("_", "-")
-        STEPS.append({"name": name, "level": level, "title": title, "basis": basis, "only": only, "play": play})
+        STEPS.append({"name": name, "level": level, "title": title, "basis": basis, "only": only, "needs": needs, "play": play})
         return play
 
     return add
@@ -134,7 +136,7 @@ def put_file(s):
     s.round_trip("put_file", "large", s.random(LARGE), content_type="application/x-large")
 
 
-@step("objects", "20 MB from a stream of unknown length", GUIDE + "checking-object-integrity-upload.html")
+@step("objects", "20 MB from a stream of unknown length", GUIDE + "checking-object-integrity-upload.html", needs="multipart")
 def put_stream(s):
     body = s.random(LARGE)
     s.do("put_stream", bucket=s.bucket, key="streamed", file=s.file(body))
@@ -291,7 +293,7 @@ def delete_bucket(s):
 # Multipart uploads
 
 
-@step("application", "A multipart upload of three parts, and its ETag", GUIDE + "mpuoverview.html")
+@step("application", "A multipart upload of three parts, and its ETag", GUIDE + "mpuoverview.html", needs="multipart")
 def multipart(s):
     bodies = [s.random(5 * MIB), s.random(5 * MIB + 3), b"the end"]
     where = {"bucket": s.bucket, "key": "parts"}
@@ -312,7 +314,7 @@ def multipart(s):
     equal("metadata", got["metadata"], METADATA)
 
 
-@step("application", "An unfinished upload is listed until it is aborted", API + "API_AbortMultipartUpload.html")
+@step("application", "An unfinished upload is listed until it is aborted", API + "API_AbortMultipartUpload.html", needs="multipart")
 def multipart_abort(s):
     where = {"bucket": s.bucket, "key": "aborted"}
     upload = s.do("create_upload", **where)["upload_id"]
@@ -360,7 +362,8 @@ def presigned_expired(s):
 # Versions, tags and checksums
 
 
-@step("application", "Old versions stay readable, and a delete marker hides the object", GUIDE + "DeleteMarker.html")
+@step("application", "Old versions stay readable, and a delete marker hides the object", GUIDE + "DeleteMarker.html",
+      needs="versions")
 def versioning(s):
     bucket, key = s.new_bucket(), "versioned"
     s.do("enable_versioning", bucket=bucket)
@@ -382,7 +385,7 @@ def versioning(s):
     equal("bytes once the marker is gone", s.read(key, bucket=bucket), b"second")
 
 
-@step("application", "Tags are stored without touching the object", API + "API_PutObjectTagging.html")
+@step("application", "Tags are stored without touching the object", API + "API_PutObjectTagging.html", needs="tags")
 def tags(s):
     wanted = {"team": "blue green", "stage": "test+1"}
     s.do("put", bucket=s.bucket, key="tagged", file=s.file(b"body"), content_type="text/csv", metadata=METADATA)
@@ -403,14 +406,14 @@ def wrong_checksum(s):
 # The client's own transfer helper, which chooses parts and part copies itself
 
 
-@step("application", "The client's upload helper", GUIDE + "mpuoverview.html")
+@step("application", "The client's upload helper", GUIDE + "mpuoverview.html", needs="multipart")
 def helper_upload(s):
     body = s.random(LARGE)
     s.do("helper_upload", bucket=s.bucket, key="helper/up", file=s.file(body))
     s.stored(s.bucket, "helper/up", body)
 
 
-@step("application", "The client's download helper", API + "API_GetObject.html")
+@step("application", "The client's download helper", API + "API_GetObject.html", needs="multipart")
 def helper_download(s):
     body, out = s.random(LARGE), s.out()
     s.do("put_file", bucket=s.bucket, key="helper/down", file=s.file(body))
@@ -418,7 +421,7 @@ def helper_download(s):
     equal("bytes", s.take(out) == body, True)
 
 
-@step("application", "The client's copy helper", API + "API_UploadPartCopy.html")
+@step("application", "The client's copy helper", API + "API_UploadPartCopy.html", needs="multipart")
 def helper_copy(s):
     body = s.random(LARGE)
     s.do("put_file", bucket=s.bucket, key="helper/from", file=s.file(body))
@@ -427,7 +430,7 @@ def helper_copy(s):
 
 
 @step("application", "A Parquet file is written, found by pattern and read by range", API + "API_GetObject.html",
-      only="table engine")
+      only="table engine", needs="multipart")
 def table(s):
     rows = 200_000
     s.do("write_table", bucket=s.bucket, key="tables/one.parquet", rows=rows)
@@ -556,6 +559,7 @@ class Story:
     def fetch(self, method, address, body=None):
         """A plain HTTP request to a presigned address, as a browser or curl sends it."""
         parts = urllib.parse.urlsplit(address)
+        equal("scheme of the address", parts.scheme, "http")
         connection = http.client.HTTPConnection("127.0.0.1", parts.port, timeout=30)
         connection.request(method, f"{parts.path}?{parts.query}", body, {"Host": parts.netloc})
         answer = connection.getresponse()

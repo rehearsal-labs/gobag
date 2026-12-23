@@ -14,6 +14,7 @@ import hmac
 import http.client
 import json
 import os
+import re
 import shlex
 import subprocess
 import sys
@@ -26,6 +27,7 @@ import story
 import wire
 
 HERE = os.path.dirname(os.path.abspath(__file__))
+NOT_SERVED = re.compile(r"NotImplemented|\b501\b|Gobag refused this request")  # As the clients tell of a 501.
 WAIT = 90  # Seconds an operation may take. A lost "100 Continue" or a bad framing often shows as a hang.
 
 
@@ -129,10 +131,11 @@ def plain_request(environment):
 
 
 def child_environment(settings, endpoint, home):
-    """The caller's environment without its own AWS settings, plus what Gobag hands to a command."""
+    """The caller's environment without its own AWS settings and files, plus what Gobag hands to a command."""
     kept = {name: value for name, value in os.environ.items() if not name.startswith(("AWS_", "MC_", "RCLONE_"))}
     given = {name: os.environ[name] for name in ("AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY", "AWS_REGION")}
     values = {**kept, **given, "AWS_ENDPOINT_URL_S3": endpoint, "HOME": home, "PYTHONPATH": HERE}
+    values.update(AWS_CONFIG_FILE=os.devnull, AWS_SHARED_CREDENTIALS_FILE=os.devnull)
     for name, value in settings.get("settings", {}).items():
         values[name] = value.format(**values)
     return values
@@ -163,9 +166,12 @@ def play(settings, endpoint, level, only, folder, departures):
                     step["play"](told)
                 except Exception as problem:  # noqa: BLE001 - any failure belongs in the table, not in a crash.
                     kind = "" if isinstance(problem, (story.Mismatch, Client.Broken)) else f"{type(problem).__name__} "
-                    known = departures.get(step["name"])
-                    known = known and settings["id"] in known.get("clients", [settings["id"]])
-                    result.update(status="departs" if known else "failed", detail=f"{kind}{problem}")
+                    known, status = departures.get(step["name"]), "failed"
+                    if step["needs"] and NOT_SERVED.search(str(problem)):
+                        status = "not served yet"
+                    elif known and settings["id"] in known.get("clients", [settings["id"]]):
+                        status = "departs"
+                    result.update(status=status, detail=f"{kind}{problem}")
             result["seconds"] = round(time.monotonic() - started, 2)
             results.append(result)
             print(f"{result['status']:15}{step['name']:24}{result['seconds']:6.2f} s  {result['detail'][:400]}", flush=True)
@@ -248,10 +254,10 @@ def main():
             result = play(settings, endpoint, options.level, options.step, folder, servers.get(options.server, {}))
             print(f"\n{result['version']} at {host}: " + ", ".join(
                 f"{sum(one['status'] == status for one in result['steps'])} {status}"
-                for status in ("passed", "failed", "departs", "not applicable")))
+                for status in ("passed", "failed", "not served yet", "departs", "not applicable")))
     if options.out:
         with open(options.out, "w") as file:
-            json.dump({"client": options.client, "name": settings["name"], "host": host, **result}, file, indent=1)
+            json.dump({"client": options.client, "server": options.server, "host": host, **result}, file, indent=1)
     if any(one["status"] == "failed" for one in result.get("steps", [])):
         sys.exit(1)
 

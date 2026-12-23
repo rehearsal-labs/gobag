@@ -53,7 +53,7 @@ class DuckDB:
         import duckdb
         self.sql = duckdb.connect(config={"extension_directory": os.path.abspath(".extensions")}).execute
         self.sql("LOAD httpfs")
-        # DuckDB reads no endpoint from the environment, and over http it needs to be told both.
+        # DuckDB does not know AWS_ENDPOINT_URL_S3, and takes https unless told otherwise.
         address = urlsplit(os.environ["AWS_ENDPOINT_URL_S3"])
         self.sql(f"""CREATE SECRET (TYPE s3, KEY_ID '{os.environ["AWS_ACCESS_KEY_ID"]}',
             SECRET '{os.environ["AWS_SECRET_ACCESS_KEY"]}', REGION '{os.environ["AWS_REGION"]}',

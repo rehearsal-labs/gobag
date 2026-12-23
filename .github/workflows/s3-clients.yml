@@ -18,7 +18,8 @@ concurrency:
   cancel-in-progress: true
 
 env:
-  # The server under test. While this ref has no such server, RustFS takes its place to check the story itself.
+  # Gobag's server for manual runs and for pushes to s3/**. A push to feat/s3-** is played against the pushed commit.
+  # Pushes to s3/** also play the story against RustFS, to check the story itself.
   SERVER_REF: feat/s3-server
   RUSTFS: https://github.com/rustfs/rustfs/releases/download/1.1.0/rustfs-linux-x86_64-gnu-v1.1.0.zip
   RUSTFS_SHA256: 09ff3c593fea638645f071605716335203fc10c4fa6ee7b3855dc3be14819068
@@ -34,7 +35,7 @@ jobs:
     timeout-minutes: 5
     outputs:
       clients: ${{ steps.plan.outputs.clients }}
-      server: ${{ steps.plan.outputs.server }}
+      servers: ${{ steps.plan.outputs.servers }}
       commit: ${{ steps.plan.outputs.commit }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -42,40 +43,42 @@ jobs:
           persist-credentials: false
       - id: plan
         env:
-          # The branch of the story itself checks the story, any other branch checks the server.
-          WANTED: ${{ inputs.server || (github.ref_name == 's3/clients' && 'rustfs') || 'gobag' }}
+          WANTED: ${{ inputs.server }}
         run: |
-          server="$WANTED"
-          if [ "$server" = gobag ]; then
-            if git fetch --quiet --depth 1 origin "$SERVER_REF" && git cat-file -e FETCH_HEAD:internal/s3/cmd/serve; then
-              commit=$(git rev-parse FETCH_HEAD)
-              echo "Server: Gobag, $SERVER_REF at $commit" >> "$GITHUB_STEP_SUMMARY"
-            else
-              server=rustfs
-              echo "$SERVER_REF has no S3 server yet." >> "$GITHUB_STEP_SUMMARY"
-            fi
-          fi
-          if [ "$server" = rustfs ]; then echo "Server: RustFS, to check the story itself" >> "$GITHUB_STEP_SUMMARY"; fi
+          case "$GITHUB_EVENT_NAME $GITHUB_REF_NAME" in
+          "push feat/s3-"*)
+            servers='["gobag"]'
+            commit=$GITHUB_SHA
+            ;;
+          *)
+            servers='["gobag", "rustfs"]'
+            git fetch --quiet --depth 1 origin "$SERVER_REF"
+            commit=$(git rev-parse FETCH_HEAD)
+            ;;
+          esac
+          if [ -n "$WANTED" ]; then servers="[\"$WANTED\"]"; fi
+          echo "Gobag's server is commit $commit." >> "$GITHUB_STEP_SUMMARY"
           {
-            echo "server=$server"
+            echo "servers=$servers"
             echo "commit=$commit"
             echo "clients=$(jq --compact-output keys_unsorted tests/s3/clients/clients.json)"
           } >> "$GITHUB_OUTPUT"
 
   client:
     needs: plan
-    name: ${{ matrix.client }}
+    name: ${{ matrix.client }} against ${{ matrix.server }}
     strategy:
       fail-fast: false
       matrix:
+        server: ${{ fromJSON(needs.plan.outputs.servers) }}
         client: ${{ fromJSON(needs.plan.outputs.clients) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     env:
       CLIENT: ${{ matrix.client }}
-      SERVER: ${{ needs.plan.outputs.server }}
+      SERVER: ${{ matrix.server }}
       # RustFS wants a secret of at least eight characters.
-      AWS_SECRET_ACCESS_KEY: ${{ needs.plan.outputs.server == 'rustfs' && 'gobag-secret' || 'gobag' }}
+      AWS_SECRET_ACCESS_KEY: ${{ matrix.server == 'rustfs' && 'gobag-secret' || 'gobag' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -116,17 +119,21 @@ jobs:
           exit $failed
       - name: Record what the client sends
         if: always() && steps.server.outcome == 'success'
-        run: python3 tests/s3/clients/run.py "$CLIENT" --wire --out "build/results/$CLIENT--wire.json"
+        run: python3 tests/s3/clients/run.py "$CLIENT" --wire --server "$SERVER" --out "build/results/$CLIENT--wire.json"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
-          name: result-${{ matrix.client }}
+          name: result-${{ matrix.server }}-${{ matrix.client }}
           path: build/results
           retention-days: 5
 
   table:
-    needs: client
-    if: always()
+    needs: [plan, client]
+    if: always() && needs.plan.result == 'success'
+    name: table for ${{ matrix.server }}
+    strategy:
+      matrix:
+        server: ${{ fromJSON(needs.plan.outputs.servers) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
@@ -135,7 +142,7 @@ jobs:
           persist-credentials: false
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          pattern: result-*
+          pattern: result-${{ matrix.server }}-*
           path: build/results
       - run: |
           mkdir -p build/results
@@ -143,6 +150,6 @@ jobs:
           cat build/table.md >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: table
+          name: table-${{ matrix.server }}
           path: build/table.md
           retention-days: 5

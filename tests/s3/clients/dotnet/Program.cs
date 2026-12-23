@@ -170,8 +170,10 @@ var operations = new Dictionary<string, Func<JsonNode, Task<object?>>>
 
     ["presign"] = async v => new
     {
+        // Without Protocol the address begins with https, also when the endpoint begins with http.
         url = await s3.GetPreSignedURLAsync(new GetPreSignedUrlRequest
         {
+            Protocol = Protocol.HTTP,
             BucketName = Text(v, "bucket"), Key = Text(v, "key"), Verb = Text(v, "method") == "PUT" ? HttpVerb.PUT : HttpVerb.GET,
             Expires = DateTime.UtcNow.AddSeconds((int)v["expires"]!),
         }),

@@ -106,7 +106,7 @@ def shape(request):
         "checksum": ", ".join(checks) or "-",
         "signed_trailer": "yes" if "x-amz-trailer-signature" in trailers else "-",
         "chunk": max(sizes) if sizes else "-",
-        "expect": headers.get("expect", "-"),
+        "expect": headers.get("expect", "-").lower(),
         "host": "path" if headers["host"].split(":")[0] in ("127.0.0.1", "localhost") else "bucket in the host name",
     }
 
