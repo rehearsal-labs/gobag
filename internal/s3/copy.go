@@ -124,7 +124,8 @@ func copyObject(c *call) error {
 		}
 	}
 	if from, key, version, _ := c.readSource(); from == c.bucket && key == c.key && version == "" &&
-		directive != "REPLACE" && c.header("x-amz-storage-class") == "" && c.header(websiteRedirect) == "" {
+		directive != "REPLACE" && c.header("x-amz-storage-class") == "" && c.header(websiteRedirect) == "" &&
+		c.header(encryptionMethod) == "" && readSetting(bucket, &bucket.encryption) == nil {
 		return badRequest("InvalidRequest", "This copy request is illegal because it is trying to copy an object to itself without changing the object's metadata, storage class, website redirect location or encryption attributes.")
 	}
 	if err := c.sumAgain(copied, source); err != nil {
@@ -138,6 +139,7 @@ func copyObject(c *call) error {
 	}
 	c.showSource(source)
 	c.showVersion(bucket, copied.Version)
+	c.showEncryption()
 	return c.write(struct {
 		XMLName      xml.Name `xml:"http://s3.amazonaws.com/doc/2006-03-01/ CopyObjectResult"`
 		LastModified string

@@ -18,8 +18,8 @@ const (
 
 func init() {
 	serve("CreateMultipartUpload", createMultipartUpload, checksumChoice, checksumType)
-	serve("UploadPart", uploadPart, checksumHeaders...)
-	serve("UploadPartCopy", uploadPartCopy, append([]string{copySource, copySourceRange}, sourceConditions...)...)
+	serve("UploadPart", followsEncryption(uploadPart), checksumHeaders...)
+	serve("UploadPartCopy", followsEncryption(uploadPartCopy), append([]string{copySource, copySourceRange}, sourceConditions...)...)
 	serve("AbortMultipartUpload", abortMultipartUpload)
 }
 
@@ -39,6 +39,7 @@ func createMultipartUpload(c *call) error {
 		return err
 	}
 	c.showNewVersion(&started.draft)
+	c.showEncryption()
 	if sum := started.draft.Checksum; sum.Algorithm != "" {
 		c.set(checksumChoice, sum.Algorithm)
 		c.set(checksumType, sum.Kind)
@@ -133,6 +134,7 @@ func uploadPart(c *call) error {
 		return err
 	}
 	c.showNewVersion(&open.draft)
+	c.showEncryption()
 	c.set("ETag", quote(kept.ETag))
 	c.writeChecksum(checksum{Algorithm: body.checksum.Algorithm, Value: body.checksum.Value})
 	c.begin(http.StatusOK)
@@ -190,6 +192,7 @@ func uploadPartCopy(c *call) error {
 	}
 	c.showSource(source)
 	c.showNewVersion(&open.draft)
+	c.showEncryption()
 	return c.write(struct {
 		XMLName      xml.Name `xml:"http://s3.amazonaws.com/doc/2006-03-01/ CopyPartResult"`
 		LastModified string

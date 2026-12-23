@@ -57,8 +57,8 @@ func init() {
 	for name := range overrides {
 		reads = append(reads, name)
 	}
-	serve("GetObject", getObject, reads...)
-	serve("HeadObject", getObject, reads...)
+	serve("GetObject", followsEncryption(getObject), reads...)
+	serve("HeadObject", followsEncryption(getObject), reads...)
 	serve("DeleteObject", deleteObject, "versionId", "if-match", "x-amz-if-match-last-modified-time", "x-amz-if-match-size")
 	serve("DeleteObjects", deleteObjects)
 	onWrite(readMetadata)
@@ -124,7 +124,11 @@ func (c *call) describe(written *object) error {
 			return err
 		}
 	}
-	return c.readLock(written) // S3 looks at the lock after all of the others.
+	// S3 names a mistake in the other headers first, and looks at the lock last.
+	if err := c.checkEncryption(); err != nil {
+		return err
+	}
+	return c.readLock(written)
 }
 
 func putObject(c *call) error {
@@ -173,6 +177,7 @@ func (c *call) keep(bucket *bucket, written *object, writer *pieceWriter, body r
 		return err
 	}
 	c.showNewVersion(written)
+	c.showEncryption()
 	c.set("ETag", quote(written.ETag))
 	c.writeChecksum(written.Checksum)
 	return nil

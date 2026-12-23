@@ -112,7 +112,7 @@ func TestForms(t *testing.T) {
 }
 
 // This form is printed in the Amazon S3 API Reference, under "Example: Browser-Based Upload using HTTP
-// POST". It asks for encryption, which this server refuses once the signature and the policy fit.
+// POST".
 func TestPublishedForm(t *testing.T) {
 	c := newClient(t)
 	c.do("PUT", "/sigv4examplebucket", "").expect(200, "")
@@ -140,9 +140,7 @@ func TestPublishedForm(t *testing.T) {
 	upload := func() *answer {
 		return c.send(c.request("POST", "/", formBody(fields...), "Content-Type", formType, "Host", "sigv4examplebucket.localhost"))
 	}
-	if refused := upload().expect(501, "NotImplemented"); !strings.Contains(refused.body, "x-amz-server-side-encryption") {
-		t.Errorf("unexpected refusal %s", refused.body)
-	}
+	upload().expect(303, "").expectHeaders(encryptionMethod, managedKeys)
 	fields[1] = "user/user2/${filename}"
 	upload().expect(403, "AccessDenied")
 }
@@ -193,7 +191,7 @@ func TestFormBodies(t *testing.T) {
 	} {
 		send(refused.body).expect(400, refused.code)
 	}
-	for _, field := range []string{"x-amz-tagging", "x-amz-server-side-encryption", "x-amz-object-lock-event-hold"} {
+	for _, field := range []string{"x-amz-tagging", "x-amz-object-lock-event-hold"} {
 		if refused := c.upload("key", "refused", field, "a", "file", "body").expect(501, "NotImplemented"); !strings.Contains(refused.body, field) {
 			t.Errorf("%s is not named in %s", field, refused.body)
 		}

@@ -13,7 +13,7 @@ const (
 )
 
 func init() {
-	serve("GetObjectAttributes", getObjectAttributes, "versionId", wantedAttributes, attributesLimit, attributesMarker)
+	serve("GetObjectAttributes", followsEncryption(getObjectAttributes), "versionId", wantedAttributes, attributesLimit, attributesMarker)
 }
 
 // partAttributes describes the parts of an object. Each part appears only when it has a checksum of

@@ -202,7 +202,7 @@ func TestMultipartRefusals(t *testing.T) {
 		{400, "InvalidRequest", []string{checksumChoice, "CRC64NVME", checksumType, composite}},
 		{400, "InvalidRequest", []string{checksumChoice, "SHA256", checksumType, fullObject}},
 		{501, "NotImplemented", []string{checksumChoice, "XXHASH3"}},
-		{501, "NotImplemented", []string{"x-amz-server-side-encryption", "AES256"}},
+		{501, "NotImplemented", []string{encryptionMethod, "aws:kms"}},
 	} {
 		c.do("POST", "/bucket/key?uploads", "", one.headers...).expect(one.status, one.code)
 	}
