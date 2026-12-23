@@ -7,6 +7,7 @@ import (
 	"errors"
 	"net/url"
 	"os"
+	"strings"
 	"time"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
@@ -149,8 +150,9 @@ var operations = map[string]func(Values) (Fields, error){
 	},
 
 	"copy": func(v Values) (Fields, error) {
-		input := &s3.CopyObjectInput{Bucket: &v.Bucket, Key: &v.Key,
-			CopySource: aws.String(url.PathEscape(v.Bucket + "/" + v.SourceKey))}
+		// S3 reads a plus sign here as a space, and PathEscape leaves it as it is.
+		source := strings.ReplaceAll(url.PathEscape(v.Bucket+"/"+v.SourceKey), "+", "%2B")
+		input := &s3.CopyObjectInput{Bucket: &v.Bucket, Key: &v.Key, CopySource: &source}
 		if v.Replace != nil {
 			input.MetadataDirective = types.MetadataDirectiveReplace
 			input.ContentType, input.Metadata = v.Replace.ContentType, v.Replace.Metadata

@@ -64,6 +64,7 @@
     "not_applicable": {
       "suffix-range": "getPartialObject needs an offset",
       "conditional-read": "getObject takes no conditions",
+      "copy": "it does not encode the plus sign in the name of the source, which S3 reads as a space",
       "wrong-checksum": "it has no way to send a checksum"
     }
   },
