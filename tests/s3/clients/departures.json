@@ -1,0 +1,15 @@
+{
+  "gobag": {},
+  "rustfs": {
+    "create-bucket-elsewhere": {
+      "why": "RustFS has one region and refuses any other. AWS has many, and documents 409 BucketAlreadyOwnedByYou for a repeat outside us-east-1."
+    },
+    "key-with-two-slashes": {
+      "why": "RustFS refuses a key with two slashes in a row (rustfs/rustfs#2427). To AWS a key is any run of up to 1,024 bytes."
+    },
+    "presigned-put": {
+      "clients": ["javascript"],
+      "why": "The SDK puts the CRC32 of an empty body into the address. AWS does not read checksums from the query, measured in versity/versitygw#2580 and gaul/s3proxy#1292. RustFS compares it with the body."
+    }
+  }
+}

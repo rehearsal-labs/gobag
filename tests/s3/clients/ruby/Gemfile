@@ -1,0 +1,4 @@
+source 'https://rubygems.org'
+
+gem 'aws-sdk-s3', '1.250.0'
+gem 'rexml', '3.5.2'
