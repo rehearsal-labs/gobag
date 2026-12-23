@@ -13,7 +13,6 @@ import (
 const (
 	copySource        = "x-amz-copy-source"
 	metadataDirective = "x-amz-metadata-directive"
-	checksumChoice    = "x-amz-checksum-algorithm"
 )
 
 func init() {
@@ -80,6 +79,9 @@ func copyObject(c *call) error {
 		return err
 	}
 	defer source.Content.release()
+	if err := checkCopySize(source.Size); err != nil {
+		return err
+	}
 
 	copied := &object{Key: c.key, Size: source.Size, ETag: source.ETag, Checksum: source.Checksum, Tags: source.Tags, Content: source.Content}
 	if directive != "REPLACE" {
@@ -117,17 +119,16 @@ func copyObject(c *call) error {
 // sumAgain computes the ETag and the checksum of a copy where the source's do not fit: a copy is one
 // piece even when its source came in parts, and the client can choose another checksum.
 func (c *call) sumAgain(copied, source *object) error {
-	chosen := c.header(checksumChoice)
-	if chosen != "" && findAlgorithm(chosen) == nil {
-		return badRequest("InvalidRequest", "Checksum algorithm provided is unsupported. Please try again with any of the valid types: [CRC32, CRC32C, CRC64NVME, SHA1, SHA256]")
+	name := source.Checksum.Algorithm
+	if chosen, err := c.chosenAlgorithm(); err != nil {
+		return err
+	} else if chosen != nil {
+		name = chosen.name
 	}
-	if source.Parts == nil && (chosen == "" || strings.EqualFold(chosen, source.Checksum.Algorithm)) {
+	if source.Parts == nil && name == source.Checksum.Algorithm {
 		return nil
 	}
-	if chosen == "" {
-		chosen = source.Checksum.Algorithm
-	}
-	sums := newSums(chosen)
+	sums := newSums(name)
 	if err := source.Content.send(sums, 0, source.Size); err != nil {
 		return err
 	}

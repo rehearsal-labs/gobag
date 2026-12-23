@@ -66,6 +66,7 @@ type bucket struct {
 	deleted  bool                 // A request that found the bucket earlier may still hold it.
 	keys     []string             // sorted by their bytes
 	versions map[string][]*object // the newest first, and never empty
+	uploads  map[string][]*upload // of each key, in the order in which they started
 }
 
 func newStore(folder string) *store {
@@ -91,7 +92,7 @@ func (s *store) create(added *bucket) (existing *bucket) {
 	if existing := s.buckets[added.name]; existing != nil {
 		return existing
 	}
-	added.versions = map[string][]*object{}
+	added.versions, added.uploads = map[string][]*object{}, map[string][]*upload{}
 	s.buckets[added.name] = added
 	return nil
 }
@@ -109,6 +110,7 @@ func (s *store) delete(name string) error {
 		return fail(http.StatusConflict, "BucketNotEmpty", "The bucket you tried to delete is not empty", "BucketName", name)
 	}
 	found.deleted = true
+	found.endUploads()
 	delete(s.buckets, name)
 	return nil
 }
@@ -181,7 +183,9 @@ func (b *bucket) publish(written *object, allowed condition) error {
 		return err
 	}
 	written.Version = nullVersion
-	written.Modified = time.Now().UTC().Truncate(time.Second)
+	if written.Modified.IsZero() {
+		written.Modified = time.Now().UTC().Truncate(time.Second)
+	}
 	if versions == nil {
 		at, _ := slices.BinarySearch(b.keys, written.Key)
 		b.keys = slices.Insert(b.keys, at, written.Key)

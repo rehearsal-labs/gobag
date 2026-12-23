@@ -31,6 +31,7 @@ func (c *call) checkRead(found *object, prefix string) error {
 		}
 		c.set("ETag", quote(found.ETag))
 		c.set("Last-Modified", httpDate(found.Modified))
+		c.showPartCount(found)
 		return fail(http.StatusNotModified, "NotModified", "Not Modified")
 	}
 	if noneMatch != "" {

@@ -15,12 +15,13 @@ import (
 // checksum is the value S3 keeps with an object besides the ETag.
 type checksum struct {
 	Algorithm string
-	Kind      string // fullObject, or composite for a checksum over the checksums of the parts
+	Kind      string // fullObject, or composite for a checksum over the checksums of the parts. A part has none.
 	Value     string // in base64. A composite value ends in a dash and the number of parts.
 }
 
 const (
 	fullObject = "FULL_OBJECT"
+	composite  = "COMPOSITE"
 
 	// defaultChecksum is what AWS computes when the client sends none.
 	defaultChecksum = "CRC64NVME"
@@ -43,7 +44,14 @@ var (
 	}
 )
 
-const checksumPrefix = "x-amz-checksum-"
+const (
+	checksumPrefix = "x-amz-checksum-"
+	checksumChoice = "x-amz-checksum-algorithm"
+	checksumType   = "x-amz-checksum-type"
+)
+
+// unserved holds the algorithms that AWS has and this server lacks.
+var unserved = []string{"MD5", "SHA512", "XXHASH128", "XXHASH3", "XXHASH64"}
 
 func checksumHeader(algorithm string) string { return checksumPrefix + strings.ToLower(algorithm) }
 
@@ -72,8 +80,39 @@ type claim struct {
 	trailing bool // The value follows the body.
 }
 
+// chosenAlgorithm returns the algorithm that the client wants S3 to use, or nil.
+func (c *call) chosenAlgorithm() (*algorithm, error) {
+	name := c.header(checksumChoice)
+	found := findAlgorithm(name)
+	if slices.Contains(unserved, strings.ToUpper(name)) {
+		return nil, unsupported("the checksum " + strings.ToUpper(name))
+	}
+	if name != "" && found == nil {
+		return nil, badRequest("InvalidRequest", "Checksum algorithm provided is unsupported. Please try again with any of the valid types: "+
+			"[CRC32, CRC32C, CRC64NVME, MD5, SHA1, SHA256, SHA512, XXHASH128, XXHASH3, XXHASH64]")
+	}
+	return found, nil
+}
+
+// chosenKind returns what the checksum of a multipart upload is to cover, or nothing.
+func (c *call) chosenKind() (string, error) {
+	kind := strings.ToUpper(c.header(checksumType))
+	if kind != "" && kind != fullObject && kind != composite {
+		return "", badRequest("InvalidRequest", "Value for "+checksumType+" header is invalid.")
+	}
+	return kind, nil
+}
+
 // claimedChecksum returns a claim without an algorithm when the client sends no checksum.
 func (c *call) claimedChecksum() (claim, error) {
+	found, err := c.findClaim()
+	if err == nil && found.algorithm != nil && !found.trailing {
+		err = found.checkForm()
+	}
+	return found, err
+}
+
+func (c *call) findClaim() (claim, error) {
 	var found claim
 	for i := range algorithms {
 		value := c.header(checksumHeader(algorithms[i].name))
@@ -97,9 +136,6 @@ func (c *call) claimedChecksum() (claim, error) {
 			return found, unsupported("the checksum " + strings.ToUpper(name))
 		}
 	}
-	if found.algorithm != nil && !found.trailing {
-		return found, found.checkForm()
-	}
 	return found, nil
 }
 
@@ -108,17 +144,27 @@ func severalChecksums() error {
 }
 
 func (c claim) checkForm() error {
-	if decoded, err := base64.StdEncoding.DecodeString(c.value); err != nil || len(decoded) != c.new().Size() {
+	if !c.accepts(c.value) {
 		return badRequest("InvalidRequest", "Value for "+checksumHeader(c.name)+" header is invalid.")
 	}
 	return nil
 }
 
-// writeChecksum tells the client the checksum of an object.
+func (a *algorithm) isCRC() bool { return strings.HasPrefix(a.name, "CRC") }
+
+// accepts reports whether a value has the form that the algorithm gives it.
+func (a *algorithm) accepts(value string) bool {
+	decoded, err := base64.StdEncoding.DecodeString(value)
+	return err == nil && len(decoded) == a.new().Size()
+}
+
+// writeChecksum tells the client the checksum of an object, or of a part, which has no kind.
 func (c *call) writeChecksum(sum checksum) {
 	if sum.Algorithm != "" {
 		c.set(checksumHeader(sum.Algorithm), sum.Value)
-		c.set("x-amz-checksum-type", sum.Kind)
+	}
+	if sum.Kind != "" {
+		c.set(checksumType, sum.Kind)
 	}
 }
 
@@ -134,19 +180,26 @@ type checksumFields struct {
 
 func (c checksum) fields() checksumFields {
 	fields := checksumFields{ChecksumType: c.Kind}
-	switch c.Algorithm {
-	case "CRC32":
-		fields.ChecksumCRC32 = c.Value
-	case "CRC32C":
-		fields.ChecksumCRC32C = c.Value
-	case defaultChecksum:
-		fields.ChecksumCRC64NVME = c.Value
-	case "SHA1":
-		fields.ChecksumSHA1 = c.Value
-	case "SHA256":
-		fields.ChecksumSHA256 = c.Value
+	if c.Algorithm != "" {
+		*fields.of(c.Algorithm) = c.Value
 	}
 	return fields
+}
+
+// of returns the field of an algorithm.
+func (f *checksumFields) of(algorithm string) *string {
+	switch algorithm {
+	case "CRC32":
+		return &f.ChecksumCRC32
+	case "CRC32C":
+		return &f.ChecksumCRC32C
+	case defaultChecksum:
+		return &f.ChecksumCRC64NVME
+	case "SHA1":
+		return &f.ChecksumSHA1
+	default:
+		return &f.ChecksumSHA256
+	}
 }
 
 // sums computes the MD5 hash of what is written to it, which every object needs, and a checksum.

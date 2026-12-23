@@ -40,11 +40,11 @@ type received struct {
 // names none, or nothing.
 func (c *call) receive(into io.Writer, algorithm string) (received, error) {
 	var result received
-	claimed, err := c.claimedChecksum()
+	claimedMD5, err := c.claimedMD5()
 	if err != nil {
 		return result, err
 	}
-	claimedMD5, err := c.claimedMD5()
+	claimed, err := c.claimedChecksum()
 	if err != nil {
 		return result, err
 	}
@@ -84,8 +84,12 @@ func (c *call) receive(into io.Writer, algorithm string) (received, error) {
 	}
 	result.md5, result.checksum = sums.md5.Sum(nil), sums.result()
 	if claimedMD5 != nil && !bytes.Equal(claimedMD5, result.md5) {
+		expected := c.header("Content-MD5")
+		if c.operation.name == "PutObject" {
+			expected = hex.EncodeToString(claimedMD5) // the only operation in which AWS spells it so
+		}
 		return result, badRequest("BadDigest", "The Content-MD5 you specified did not match what we received.",
-			"ExpectedDigest", hex.EncodeToString(claimedMD5), "CalculatedDigest", base64.StdEncoding.EncodeToString(result.md5))
+			"ExpectedDigest", expected, "CalculatedDigest", base64.StdEncoding.EncodeToString(result.md5))
 	}
 	if claimed.trailing {
 		if claimed.value = trailer[checksumHeader(claimed.name)]; claimed.value == "" {
@@ -151,6 +155,13 @@ func checkSize(size int64) error {
 	if size > maxUpload {
 		return badRequest("EntityTooLarge", "Your proposed upload exceeds the maximum allowed size",
 			"ProposedSize", strconv.FormatInt(size, 10), "MaxSizeAllowed", strconv.Itoa(maxUpload))
+	}
+	return nil
+}
+
+func (c *call) requireLength() error {
+	if _, found := c.request.Header["Content-Length"]; !found && c.request.ContentLength == 0 {
+		return missingLength()
 	}
 	return nil
 }

@@ -48,7 +48,7 @@ func init() {
 	for _, one := range grantHeaders {
 		headers = append(headers, one.header)
 	}
-	for _, name := range []string{"CreateBucket", "PutObject", "CopyObject"} {
+	for _, name := range []string{"CreateBucket", "PutObject", "CopyObject", "CreateMultipartUpload"} {
 		accept(name, headers...)
 	}
 	serve("GetBucketAcl", getBucketACL)

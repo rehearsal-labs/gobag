@@ -2,8 +2,8 @@ package s3
 
 import (
 	"encoding/xml"
-	"math"
 	"strconv"
+	"strings"
 )
 
 func init() {
@@ -27,14 +27,17 @@ type listedOwner struct{ ID string }
 type listedGroup struct{ Prefix text }
 
 // spelling writes the names of a listing as the client asked for them.
-type spelling struct{ encoded bool }
+type spelling struct{ encoding string } // empty, or url as the client wrote it
 
 func (s spelling) text(name string) text {
-	if s.encoded {
-		return text(encodePath(name))
+	if s.encoding != "" {
+		return text(encodeName(name))
 	}
 	return text(name)
 }
+
+// encodeName spells a key as AWS does outside of signatures.
+func encodeName(key string) string { return strings.ReplaceAll(encodePath(key), "%20", "+") }
 
 // optional is for what an answer has only when the request had it.
 func (s spelling) optional(name string, given bool) *text {
@@ -58,21 +61,36 @@ func (c *call) readListing(limitName string) (listing, spelling, error) {
 	query := listing{limit: maxPage}
 	query.prefix, _ = c.parameter("prefix")
 	query.delimiter, _ = c.parameter("delimiter")
+	value, _ := c.parameter(limitName)
+	limit, err := readNumber(limitName, value, maxPage)
+	if err != nil {
+		return query, spelling{}, err
+	}
 	encoding, encoded := c.parameter("encoding-type")
-	if encoded && encoding != "url" {
+	if encoded && !strings.EqualFold(encoding, "url") {
 		return query, spelling{}, invalidArgument("Invalid Encoding Method specified in Request", "encoding-type", encoding)
 	}
-	if value, _ := c.parameter(limitName); value != "" {
-		limit, err := strconv.Atoi(value)
-		if err != nil || limit > math.MaxInt32 {
-			return query, spelling{}, invalidArgument("Provided "+limitName+" not an integer or within integer range", limitName, value)
-		}
-		if limit < 0 {
-			return query, spelling{}, invalidArgument("Argument "+limitName+" must be an integer between 0 and 2147483647", limitName, value)
-		}
-		query.limit = min(limit, maxPage)
+	query.limit = min(limit, maxPage)
+	return query, spelling{encoding}, checkNumber(limitName, limit)
+}
+
+// readNumber reads the limit or the marker of a listing, which is absent when the client gives none.
+func readNumber(name, value string, absent int) (int, error) {
+	if value == "" {
+		return absent, nil
 	}
-	return query, spelling{encoded}, nil
+	number, err := strconv.ParseInt(value, 10, 32)
+	if err != nil {
+		return 0, invalidArgument("Provided "+name+" not an integer or within integer range", name, value)
+	}
+	return int(number), nil
+}
+
+func checkNumber(name string, number int) error {
+	if number < 0 {
+		return invalidArgument("Argument "+name+" must be an integer between 0 and 2147483647", name, strconv.Itoa(number))
+	}
+	return nil
 }
 
 // currentObjects collects a page of the objects that a read without a version would find.
@@ -126,15 +144,8 @@ func listObjects(c *call) error {
 		Contents       []listedObject
 		CommonPrefixes []listedGroup
 	}{Name: bucket.name, Prefix: text(query.prefix), Marker: spell.text(query.after), NextMarker: spell.optional(found.last, hasNext),
-		MaxKeys: query.limit, Delimiter: spell.optional(query.delimiter, query.delimiter != ""), EncodingType: spell.name(),
+		MaxKeys: query.limit, Delimiter: spell.optional(query.delimiter, query.delimiter != ""), EncodingType: spell.encoding,
 		IsTruncated: found.truncated, Contents: listed(found.items, spell, true), CommonPrefixes: spell.groups(found.groups)})
-}
-
-func (s spelling) name() string {
-	if s.encoded {
-		return "url"
-	}
-	return ""
 }
 
 func listObjectsV2(c *call) error {
@@ -177,6 +188,6 @@ func listObjectsV2(c *call) error {
 		CommonPrefixes        []listedGroup
 	}{Name: bucket.name, Prefix: spell.text(query.prefix), StartAfter: spell.optional(start, start != "" && !continued),
 		ContinuationToken: token, NextContinuationToken: next, KeyCount: len(found.items) + len(found.groups), MaxKeys: query.limit,
-		Delimiter: spell.optional(query.delimiter, query.delimiter != ""), EncodingType: spell.name(), IsTruncated: found.truncated,
+		Delimiter: spell.optional(query.delimiter, query.delimiter != ""), EncodingType: spell.encoding, IsTruncated: found.truncated,
 		Contents: listed(found.items, spell, fetchOwner == "true"), CommonPrefixes: spell.groups(found.groups)})
 }

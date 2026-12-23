@@ -51,8 +51,9 @@ func init() {
 	writes := append([]string{"x-amz-storage-class"}, lowerCase(systemHeaders)...)
 	serve("PutObject", putObject, append(append(writes, checksumHeaders...), "if-match", "if-none-match")...)
 	accept("CopyObject", writes...)
+	accept("CreateMultipartUpload", writes...)
 
-	reads := append([]string{"versionId", "range", "x-amz-checksum-mode"}, readConditions...)
+	reads := append([]string{"versionId", "partNumber", "range", "x-amz-checksum-mode"}, readConditions...)
 	for name := range overrides {
 		reads = append(reads, name)
 	}
@@ -113,8 +114,8 @@ func putObject(c *call) error {
 	if err != nil {
 		return err
 	}
-	if _, found := c.request.Header["Content-Length"]; !found && c.request.ContentLength == 0 {
-		return missingLength()
+	if err := c.requireLength(); err != nil {
+		return err
 	}
 	allowed, err := c.writeCondition()
 	if err != nil {
@@ -152,6 +153,9 @@ func putObject(c *call) error {
 
 // readMetadata takes the headers that S3 keeps with an object. A copy may bring its own.
 func readMetadata(c *call, written *object) error {
+	if to := c.header(websiteRedirect); to != "" && !slices.ContainsFunc([]string{"/", "http://", "https://"}, func(start string) bool { return strings.HasPrefix(to, start) }) {
+		return badRequest("InvalidRedirectLocation", "The website redirect location must have a prefix of 'http://' or 'https://' or '/'.")
+	}
 	written.StorageClass = defaultStorage
 	if class := c.header("x-amz-storage-class"); class != "" {
 		if !slices.Contains(storageClasses, class) {
@@ -260,6 +264,13 @@ func showMetadata(c *call, found *object) {
 
 // getObject also serves HeadObject, whose answer has the same headers.
 func getObject(c *call) error {
+	number, err := c.partNumber()
+	if err != nil {
+		return err
+	}
+	if number > 0 && c.header("Range") != "" {
+		return badRequest("InvalidRequest", "Cannot specify both Range header and partNumber query parameter")
+	}
 	found, _, err := c.lookUp((*bucket).open)
 	if err != nil {
 		return err
@@ -272,7 +283,7 @@ func getObject(c *call) error {
 	if !isHead && found.isArchived() {
 		return fail(http.StatusForbidden, "InvalidObjectState", "The operation is not valid for the object's storage class", "StorageClass", found.StorageClass)
 	}
-	from, length, partial, err := readRange(c.header("Range"), found.Size)
+	wanted, err := found.stretch(number, c.header("Range"))
 	if err != nil {
 		return err
 	}
@@ -286,20 +297,75 @@ func getObject(c *call) error {
 	for name, value := range replaced {
 		c.set(name, value)
 	}
-	if length == found.Size && strings.EqualFold(c.header("x-amz-checksum-mode"), "ENABLED") {
-		c.writeChecksum(found.Checksum)
+	if strings.EqualFold(c.header("x-amz-checksum-mode"), "ENABLED") {
+		c.writeChecksum(wanted.checksum)
 	}
-	c.set("Content-Length", strconv.FormatInt(length, 10))
+	c.showPartCount(found)
+	c.set("Content-Length", strconv.FormatInt(wanted.length, 10))
 	status := http.StatusOK
-	if partial {
+	if wanted.partial {
 		status = http.StatusPartialContent
-		c.set("Content-Range", fmt.Sprintf("bytes %d-%d/%d", from, from+length-1, found.Size))
+		c.set("Content-Range", fmt.Sprintf("bytes %d-%d/%d", wanted.from, wanted.from+wanted.length-1, found.Size))
 	}
 	c.begin(status)
 	if isHead {
 		return nil
 	}
-	return found.Content.send(c.answer, from, length)
+	return found.Content.send(c.answer, wanted.from, wanted.length)
+}
+
+// showPartCount answers a read that names a part. An object that did not come in parts has no count.
+func (c *call) showPartCount(found *object) {
+	if _, given := c.parameter("partNumber"); given && found.Parts != nil {
+		c.set("x-amz-mp-parts-count", strconv.Itoa(len(found.Parts)))
+	}
+}
+
+// stretch is what one read returns of an object.
+type stretch struct {
+	from, length int64
+	partial      bool     // The answer names the bytes, even when they are all of the object.
+	checksum     checksum // is empty when S3 knows none for exactly these bytes
+}
+
+// stretch returns what the number of a part or a Range header asks for. The number is 0 when the
+// read names no part.
+func (o *object) stretch(number int, header string) (stretch, error) {
+	if number > 0 {
+		return o.partStretch(number)
+	}
+	from, length, partial, err := readRange(header, o.Size)
+	wanted := stretch{from: from, length: length, partial: partial}
+	if length == o.Size {
+		wanted.checksum = o.Checksum
+	}
+	return wanted, err
+}
+
+// partStretch counts the parts from 1, whatever numbers they had in the upload. An object that did
+// not come in parts is its own first part.
+func (o *object) partStretch(number int) (stretch, error) {
+	if count := max(len(o.Parts), 1); number > count {
+		return stretch{}, fail(http.StatusRequestedRangeNotSatisfiable, "InvalidPartNumber", "The requested partnumber is not satisfiable",
+			"PartNumberRequested", strconv.Itoa(number), "ActualPartCount", strconv.Itoa(count))
+	}
+	wanted := stretch{length: o.Size, partial: o.Size > 0, checksum: o.Checksum}
+	if o.Parts == nil {
+		return wanted, nil
+	}
+	for _, before := range o.Parts[:number-1] {
+		wanted.from += before.Size
+	}
+	one := o.Parts[number-1]
+	wanted.length = one.Size
+	wanted.partial = one.Size > 0
+	switch {
+	case o.Checksum.Kind == composite:
+		wanted.checksum = checksum{one.Checksum.Algorithm, composite, one.Checksum.Value}
+	case len(o.Parts) > 1:
+		wanted.checksum = checksum{}
+	}
+	return wanted, nil
 }
 
 // readOverrides returns the headers that the query replaces in this answer.

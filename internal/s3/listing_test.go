@@ -71,7 +71,7 @@ func TestListings(t *testing.T) {
 	}
 
 	page := c.do("GET", "/bucket?list-type=2&encoding-type=url&prefix=b&start-after=b%20&fetch-owner=true&delimiter=%26", "").expect(200, "")
-	for name, value := range map[string]string{"Key": "b%20c,b%2Bc", "StartAfter": "b%20", "KeyCount": "2", "MaxKeys": "1000", "EncodingType": "url",
+	for name, value := range map[string]string{"Key": "b+c,b%2Bc", "StartAfter": "b+", "KeyCount": "2", "MaxKeys": "1000", "EncodingType": "url",
 		"IsTruncated": "false", "ID": owner + "," + owner, "Delimiter": "%26", "StorageClass": "STANDARD,STANDARD", "Size": "3,3"} {
 		if found := page.element(name); found != value {
 			t.Errorf("%s is %q, expected %q", name, found, value)
