@@ -13,7 +13,7 @@ concurrency:
 
 env:
   # A push to feat/s3-** judges the pushed commit. Every other run judges this branch.
-  GOBAG_REF: feat/s3-server
+  GOBAG_REF: main
   # The levels that our server must pass in full. The other levels are shown.
   REQUIRED: objects,application
   LEVELS: objects,application,protection-step2,protection,access,other

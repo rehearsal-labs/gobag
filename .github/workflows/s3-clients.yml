@@ -20,7 +20,7 @@ concurrency:
 env:
   # Gobag's server for manual runs and for pushes to s3/**. A push to feat/s3-** is played against the pushed commit.
   # Pushes to s3/** also play the story against RustFS, to check the story itself.
-  SERVER_REF: feat/s3-server
+  SERVER_REF: main
   RUSTFS: https://github.com/rustfs/rustfs/releases/download/1.1.0/rustfs-linux-x86_64-gnu-v1.1.0.zip
   RUSTFS_SHA256: 09ff3c593fea638645f071605716335203fc10c4fa6ee7b3855dc3be14819068
   # The Ruby on GitHub's machines comes without Bundler.

@@ -15,7 +15,7 @@ concurrency:
 env:
   # The code under test. Its servers come from the bundles of this CI run, which are kept for three days.
   GOBAG_REF: main
-  GOBAG_CI_RUN: '51200421330'
+  GOBAG_CI_RUN: '51804994204'
   # Add "darwin-arm64" for the Mac. One of its minutes costs as much as ten on Linux.
   PLATFORMS: '["linux-x64", "linux-arm64"]'
   # The full bar on every platform: -soak 10000 -kills 2000 -codes 10 -at-once 50 -rounds 100 -hold 30m
