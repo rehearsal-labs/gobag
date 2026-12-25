@@ -238,9 +238,9 @@ npm installs the platform package for your machine.
 
 | Platform | Download | Unpacked, approximately |
 | --- | --- | --- |
-| macOS on Apple Silicon | 39.3 MB | 102 MB |
-| Linux ARM64 | 29.9 MB | 76 MB |
-| Linux x64 | 31.5 MB | 79 MB |
+| macOS on Apple Silicon | 40.1 MB | 100 MB |
+| Linux ARM64 | 29.4 MB | 74 MB |
+| Linux x64 | 30.9 MB | 76 MB |
 
 ### Cleanup
 
